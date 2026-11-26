@@ -37,7 +37,9 @@ pub struct CustomAction {
 
 /// Действия из блока `actions` документа `files.kdl`. Неполные записи пропускаются.
 pub fn parse(doc: &KdlDocument) -> Vec<CustomAction> {
-    let Some(block) = doc.get("actions").and_then(KdlNode::children) else { return Vec::new() };
+    let Some(block) = doc.get("actions").and_then(KdlNode::children) else {
+        return Vec::new();
+    };
     block
         .nodes()
         .iter()
@@ -45,10 +47,18 @@ pub fn parse(doc: &KdlDocument) -> Vec<CustomAction> {
         .filter_map(|n| {
             let name = n.entries().first().and_then(|e| str_of(e.value()))?;
             let c = n.children()?;
-            let command = c.get_arg("command").and_then(str_of).filter(|s| !s.trim().is_empty())?;
+            let command = c
+                .get_arg("command")
+                .and_then(str_of)
+                .filter(|s| !s.trim().is_empty())?;
             let types: Vec<String> = c
                 .get("types")
-                .map(|t| t.entries().iter().filter_map(|e| str_of(e.value())).collect())
+                .map(|t| {
+                    t.entries()
+                        .iter()
+                        .filter_map(|e| str_of(e.value()))
+                        .collect()
+                })
                 .filter(|v: &Vec<String>| !v.is_empty())
                 .unwrap_or_else(|| vec!["*".into()]);
             let flag = |k: &str, default: bool| match c.get_arg(k) {
@@ -84,7 +94,11 @@ impl CustomAction {
                 if *is_dir {
                     self.directories
                 } else {
-                    self.files && self.types.iter().any(|t| t == "*" || crate::mime::glob_match(t, mime))
+                    self.files
+                        && self
+                            .types
+                            .iter()
+                            .any(|t| t == "*" || crate::mime::glob_match(t, mime))
                 }
             })
     }
@@ -92,9 +106,19 @@ impl CustomAction {
     /// Команда для `sh -c` с подставленными путями.
     pub fn expand(&self, paths: &[PathBuf]) -> String {
         let q = |s: &str| format!("'{}'", s.replace('\'', r"'\''"));
-        let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let dir = |p: &Path| p.parent().map(|d| d.display().to_string()).unwrap_or_default();
-        let all = |f: &dyn Fn(&Path) -> String| paths.iter().map(|p| q(&f(p))).collect::<Vec<_>>().join(" ");
+        let name = |p: &Path| {
+            p.file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        };
+        let dir = |p: &Path| {
+            p.parent()
+                .map(|d| d.display().to_string())
+                .unwrap_or_default()
+        };
+        let all = |f: &dyn Fn(&Path) -> String| {
+            paths.iter().map(|p| q(&f(p))).collect::<Vec<_>>().join(" ")
+        };
         let first = paths.first().map(PathBuf::as_path);
         let mut out = String::new();
         let mut chars = self.command.chars().peekable();
@@ -104,7 +128,11 @@ impl CustomAction {
                 continue;
             }
             match chars.next() {
-                Some('f') => out.push_str(&first.map(|p| q(&p.display().to_string())).unwrap_or_default()),
+                Some('f') => out.push_str(
+                    &first
+                        .map(|p| q(&p.display().to_string()))
+                        .unwrap_or_default(),
+                ),
                 Some('F') => out.push_str(&all(&|p| p.display().to_string())),
                 Some('d') => out.push_str(&first.map(|p| q(&dir(p))).unwrap_or_default()),
                 Some('D') => out.push_str(&all(&dir)),
@@ -163,15 +191,21 @@ mod tests {
         let acts = parse(&DOC.parse().unwrap());
         assert_eq!(acts.len(), 2, "запись без команды пропущена");
         let (code, shrink) = (&acts[0], &acts[1]);
-        assert!(code.directories && code.background && !code.files, "только папки");
+        assert!(
+            code.directories && code.background && !code.files,
+            "только папки"
+        );
         assert!(shrink.files && !shrink.directories);
 
         let img = (PathBuf::from("/p/a.png"), false, "image/png".to_string());
         let txt = (PathBuf::from("/p/b.txt"), false, "text/plain".to_string());
         let dir = (PathBuf::from("/p/d"), true, "inode/directory".to_string());
-        assert!(shrink.applies(&[img.clone()]));
-        assert!(!shrink.applies(&[img.clone(), txt]), "всё выделенное должно подходить");
-        assert!(code.applies(&[dir.clone()]) && !code.applies(&[img]));
+        assert!(shrink.applies(std::slice::from_ref(&img)));
+        assert!(
+            !shrink.applies(&[img.clone(), txt]),
+            "всё выделенное должно подходить"
+        );
+        assert!(code.applies(std::slice::from_ref(&dir)) && !code.applies(&[img]));
         assert!(!code.applies(&[]));
     }
 
@@ -185,13 +219,29 @@ mod tests {
             directories: false,
             background: false,
         };
-        let paths = [PathBuf::from("/home/u/My Pics/it's.png"), PathBuf::from("/tmp/b.png")];
+        let paths = [
+            PathBuf::from("/home/u/My Pics/it's.png"),
+            PathBuf::from("/tmp/b.png"),
+        ];
         assert_eq!(
             a.expand(&paths),
             r"magick '/home/u/My Pics/it'\''s.png' -resize 50% '/home/u/My Pics'/small-'it'\''s.png' && echo 'it'\''s.png' 'b.png' %q"
         );
         // Проверяем, что оболочка понимает это как задумано.
-        let out = std::process::Command::new("sh").arg("-c").arg(CustomAction { command: "printf '%s|' %F".into(), ..a.clone() }.expand(&paths)).output().unwrap();
-        assert_eq!(String::from_utf8_lossy(&out.stdout), "/home/u/My Pics/it's.png|/tmp/b.png|");
+        let out = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(
+                CustomAction {
+                    command: "printf '%s|' %F".into(),
+                    ..a.clone()
+                }
+                .expand(&paths),
+            )
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            "/home/u/My Pics/it's.png|/tmp/b.png|"
+        );
     }
 }

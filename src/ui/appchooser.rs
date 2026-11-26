@@ -13,8 +13,8 @@ use conchy_portal_proto::apps::{AppChooseRequest, AppChooseResult};
 use conchy_portal_proto::response;
 use futures::channel::oneshot;
 use gpui::{
-    App, AnyWindowHandle, ClickEvent, Context, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, Window, div, img,
-    prelude::*, px, rgb,
+    AnyWindowHandle, App, ClickEvent, Context, FocusHandle, KeyDownEvent, MouseButton,
+    MouseDownEvent, Window, div, img, prelude::*, px, rgb,
 };
 
 use super::field::TextField;
@@ -36,7 +36,13 @@ pub struct AppChooserWindow {
 }
 
 impl AppChooserWindow {
-    fn new(id: String, req: AppChooseRequest, reply: oneshot::Sender<(u32, AppChooseResult)>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(
+        id: String,
+        req: AppChooseRequest,
+        reply: oneshot::Sender<(u32, AppChooseResult)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let focus = cx.focus_handle();
         focus.focus(window);
         // Индекс приложений читается в фоне; окно появляется сразу.
@@ -67,14 +73,24 @@ impl AppChooserWindow {
 
     fn visible(&self) -> Vec<&conchy_files::apps::App> {
         match &self.apps {
-            Some(idx) => logic::chooser_apps(&idx.all, &self.choices, &self.req.last_choice, &self.filter.text),
+            Some(idx) => logic::chooser_apps(
+                &idx.all,
+                &self.choices,
+                &self.req.last_choice,
+                &self.filter.text,
+            ),
             None => Vec::new(),
         }
     }
 
     fn finish(&mut self, code: u32, choice: Option<String>, cx: &mut Context<Self>) {
-        let Some(reply) = self.reply.take() else { return };
-        let result = AppChooseResult { choice: choice.unwrap_or_default(), activation_token: String::new() };
+        let Some(reply) = self.reply.take() else {
+            return;
+        };
+        let result = AppChooseResult {
+            choice: choice.unwrap_or_default(),
+            activation_token: String::new(),
+        };
         let _ = reply.send((code, result));
         let handle = self.window;
         cx.defer(move |cx| {
@@ -127,7 +143,10 @@ impl Render for AppChooserWindow {
         if !self.first_frame_logged {
             self.first_frame_logged = true;
             if std::env::var_os("CONCHY_PORTAL_TRACE").is_some() {
-                eprintln!("[conchy-files] app chooser first frame: {:.1} ms", self.started.elapsed().as_secs_f64() * 1000.0);
+                eprintln!(
+                    "[conchy-files] app chooser first frame: {:.1} ms",
+                    self.started.elapsed().as_secs_f64() * 1000.0
+                );
             }
         }
         window.set_window_title("Открыть с помощью");
@@ -136,9 +155,19 @@ impl Render for AppChooserWindow {
         } else {
             self.req.uri.clone()
         };
-        let kind = (!self.req.content_type.is_empty()).then(|| mime::db().describe(&self.req.content_type));
+        let kind = (!self.req.content_type.is_empty())
+            .then(|| mime::db().describe(&self.req.content_type));
         let visible = self.visible();
-        let mut list = div().id("ac-list").flex().flex_col().flex_1().min_h_0().overflow_y_scroll().rounded_md().bg(rgb(BG)).p_1();
+        let mut list = div()
+            .id("ac-list")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .rounded_md()
+            .bg(rgb(BG))
+            .p_1();
         for (i, app) in visible.iter().enumerate() {
             let selected = i == self.selected;
             list = list.child(
@@ -165,11 +194,23 @@ impl Render for AppChooserWindow {
                         }),
                     )
                     .children(app_icon(app, 24).map(|p| img(p).size(px(24.)).flex_shrink_0()))
-                    .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(app.name.clone())),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .whitespace_nowrap()
+                            .child(app.name.clone()),
+                    ),
             );
         }
         if visible.is_empty() {
-            let text = if self.apps.is_none() { "Загрузка…" } else { "Ничего не найдено" };
+            let text = if self.apps.is_none() {
+                "Загрузка…"
+            } else {
+                "Ничего не найдено"
+            };
             list = list.child(div().p_3().text_color(rgb(DIM)).child(text));
         }
         let btn = |id: &'static str, label: &str, primary: bool| {
@@ -180,8 +221,14 @@ impl Render for AppChooserWindow {
                 .rounded_md()
                 .border_1()
                 .cursor_pointer()
-                .when(primary, |d| d.bg(rgb(ACCENT)).border_color(rgb(ACCENT)).text_color(rgb(BG)))
-                .when(!primary, |d| d.border_color(rgb(BORDER)).hover(|s| s.bg(rgb(BORDER))))
+                .when(primary, |d| {
+                    d.bg(rgb(ACCENT))
+                        .border_color(rgb(ACCENT))
+                        .text_color(rgb(BG))
+                })
+                .when(!primary, |d| {
+                    d.border_color(rgb(BORDER)).hover(|s| s.bg(rgb(BORDER)))
+                })
                 .child(label.to_string())
         };
         div()
@@ -195,11 +242,13 @@ impl Render for AppChooserWindow {
             .p_4()
             .bg(rgb(PANEL))
             .text_color(rgb(TEXT))
-            .child(div().text_sm().font_weight(gpui::FontWeight::BOLD).child(if subject.is_empty() {
-                "Выберите приложение".to_string()
-            } else {
-                format!("Открыть «{subject}»")
-            }))
+            .child(div().text_sm().font_weight(gpui::FontWeight::BOLD).child(
+                if subject.is_empty() {
+                    "Выберите приложение".to_string()
+                } else {
+                    format!("Открыть «{subject}»")
+                },
+            ))
             .children(kind.map(|k| div().text_color(rgb(DIM)).child(k)))
             .child(self.filter.render())
             .child(list)
@@ -208,14 +257,25 @@ impl Render for AppChooserWindow {
                     .flex()
                     .justify_end()
                     .gap_2()
-                    .child(btn("ac-cancel", "Отмена", false).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.cancel(cx))))
-                    .child(btn("ac-ok", "Выбрать", true).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.accept(cx)))),
+                    .child(
+                        btn("ac-cancel", "Отмена", false)
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.cancel(cx))),
+                    )
+                    .child(
+                        btn("ac-ok", "Выбрать", true)
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.accept(cx))),
+                    ),
             )
     }
 }
 
 /// Открывает окно выбора приложения.
-pub fn open_app_chooser(cx: &mut App, id: String, req: AppChooseRequest, reply: oneshot::Sender<(u32, AppChooseResult)>) {
+pub fn open_app_chooser(
+    cx: &mut App,
+    id: String,
+    req: AppChooseRequest,
+    reply: oneshot::Sender<(u32, AppChooseResult)>,
+) {
     let bounds = gpui::Bounds::centered(None, gpui::size(px(420.), px(520.)), cx);
     let handle = cx.open_window(
         gpui::WindowOptions {

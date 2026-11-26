@@ -13,9 +13,17 @@ use zbus::interface;
 pub enum HostEvent {
     /// Показать пикер. Ответ (`response`, результат) надо отправить в `reply`; если
     /// отправитель сброшен без ответа, демон получит код 2.
-    Pick { id: String, req: Box<FilePickRequest>, reply: oneshot::Sender<(u32, FilePickResult)> },
+    Pick {
+        id: String,
+        req: Box<FilePickRequest>,
+        reply: oneshot::Sender<(u32, FilePickResult)>,
+    },
     /// Показать выбор приложения («Открыть с помощью»).
-    ChooseApp { id: String, req: Box<AppChooseRequest>, reply: oneshot::Sender<(u32, AppChooseResult)> },
+    ChooseApp {
+        id: String,
+        req: Box<AppChooseRequest>,
+        reply: oneshot::Sender<(u32, AppChooseResult)>,
+    },
     /// Обновить список в открытом выборе приложения.
     UpdateChoices { id: String, choices: Vec<String> },
     /// Фронтенд закрыл запрос — закрыть окно и ответить кодом 1.
@@ -35,10 +43,18 @@ impl FilesHost {
 /// Принимаем вызовы только от демона портала: владелец имени `DAEMON_BUS_NAME` на шине.
 /// Иначе любой процесс сессии мог бы открыть диалог от имени приложения или закрыть чужой.
 async fn from_daemon(conn: &zbus::Connection, header: &zbus::message::Header<'_>) -> bool {
-    let Some(sender) = header.sender() else { return false };
-    let Ok(bus) = zbus::fdo::DBusProxy::new(conn).await else { return false };
-    let Ok(name) = zbus::names::BusName::try_from(conchy_portal_proto::DAEMON_BUS_NAME) else { return false };
-    bus.get_name_owner(name).await.is_ok_and(|owner| owner.as_str() == sender.as_str())
+    let Some(sender) = header.sender() else {
+        return false;
+    };
+    let Ok(bus) = zbus::fdo::DBusProxy::new(conn).await else {
+        return false;
+    };
+    let Ok(name) = zbus::names::BusName::try_from(conchy_portal_proto::DAEMON_BUS_NAME) else {
+        return false;
+    };
+    bus.get_name_owner(name)
+        .await
+        .is_ok_and(|owner| owner.as_str() == sender.as_str())
 }
 
 #[interface(name = "org.conchy.Portal.FilesHost")]
@@ -77,7 +93,9 @@ impl FilesHost {
         #[zbus(header)] header: zbus::message::Header<'_>,
     ) {
         if from_daemon(conn, &header).await {
-            let _ = self.tx.unbounded_send(HostEvent::UpdateChoices { id, choices });
+            let _ = self
+                .tx
+                .unbounded_send(HostEvent::UpdateChoices { id, choices });
         }
     }
 
@@ -96,18 +114,36 @@ impl FilesHost {
 impl FilesHost {
     async fn do_pick(&self, id: String, req: FilePickRequest) -> (u32, FilePickResult) {
         let (reply, rx) = oneshot::channel();
-        if self.tx.unbounded_send(HostEvent::Pick { id, req: Box::new(req), reply }).is_err() {
+        if self
+            .tx
+            .unbounded_send(HostEvent::Pick {
+                id,
+                req: Box::new(req),
+                reply,
+            })
+            .is_err()
+        {
             return (response::OTHER, FilePickResult::default());
         }
-        rx.await.unwrap_or((response::OTHER, FilePickResult::default()))
+        rx.await
+            .unwrap_or((response::OTHER, FilePickResult::default()))
     }
 
     async fn do_choose_app(&self, id: String, req: AppChooseRequest) -> (u32, AppChooseResult) {
         let (reply, rx) = oneshot::channel();
-        if self.tx.unbounded_send(HostEvent::ChooseApp { id, req: Box::new(req), reply }).is_err() {
+        if self
+            .tx
+            .unbounded_send(HostEvent::ChooseApp {
+                id,
+                req: Box::new(req),
+                reply,
+            })
+            .is_err()
+        {
             return (response::OTHER, AppChooseResult::default());
         }
-        rx.await.unwrap_or((response::OTHER, AppChooseResult::default()))
+        rx.await
+            .unwrap_or((response::OTHER, AppChooseResult::default()))
     }
 }
 
@@ -130,17 +166,29 @@ mod tests {
         let host = FilesHost::new(tx);
         let t = std::thread::spawn(move || {
             block_on(async {
-                let HostEvent::Pick { id, reply, .. } = rx.next().await.unwrap() else { panic!("Pick") };
+                let HostEvent::Pick { id, reply, .. } = rx.next().await.unwrap() else {
+                    panic!("Pick")
+                };
                 assert_eq!(id, "/r/1");
-                let _ = reply.send((0, FilePickResult { writable: true, ..Default::default() }));
-                let HostEvent::Cancel { id } = rx.next().await.unwrap() else { panic!("Cancel") };
+                let _ = reply.send((
+                    0,
+                    FilePickResult {
+                        writable: true,
+                        ..Default::default()
+                    },
+                ));
+                let HostEvent::Cancel { id } = rx.next().await.unwrap() else {
+                    panic!("Cancel")
+                };
                 assert_eq!(id, "/r/1");
             })
         });
         let (code, res) = block_on(host.do_pick("/r/1".into(), FilePickRequest::default()));
         assert_eq!(code, 0);
         assert!(res.writable);
-        host.tx.unbounded_send(HostEvent::Cancel { id: "/r/1".into() }).unwrap();
+        host.tx
+            .unbounded_send(HostEvent::Cancel { id: "/r/1".into() })
+            .unwrap();
         t.join().unwrap();
     }
 

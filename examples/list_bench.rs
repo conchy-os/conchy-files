@@ -18,7 +18,11 @@ fn main() {
 
     let t = Instant::now();
     for e in &entries {
-        let names = if e.is_dir { vec!["folder".to_string()] } else { db.icon_names(&e.mime) };
+        let names = if e.is_dir {
+            vec!["folder".to_string()]
+        } else {
+            db.icon_names(&e.mime)
+        };
         let _ = icons::icons().lookup(&names, 16);
         let _ = db.describe(&e.mime);
     }

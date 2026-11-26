@@ -11,7 +11,9 @@ use zbus::zvariant::Value;
 /// Отправляет уведомление. `false` — сервера уведомлений нет, показать надо в окне.
 /// Обращается к D-Bus: вызывать не из потока интерфейса.
 pub fn send(summary: &str, body: &str, icon: &str) -> bool {
-    let Ok(conn) = zbus::blocking::Connection::session() else { return false };
+    let Ok(conn) = zbus::blocking::Connection::session() else {
+        return false;
+    };
     let mut hints: HashMap<&str, Value> = HashMap::new();
     hints.insert("desktop-entry", Value::from("conchy-files"));
     let actions: Vec<&str> = Vec::new();

@@ -40,7 +40,9 @@ pub fn watch(dirs: &[&Path], on_change: impl Fn() + Send + 'static) -> std::io::
         | libc::IN_MOVE_SELF;
     let mut added = 0;
     for d in dirs {
-        let Ok(c) = CString::new(d.as_os_str().as_bytes()) else { continue };
+        let Ok(c) = CString::new(d.as_os_str().as_bytes()) else {
+            continue;
+        };
         if unsafe { libc::inotify_add_watch(fd, c.as_ptr(), mask) } >= 0 {
             added += 1;
         }
@@ -59,7 +61,11 @@ pub fn watch(dirs: &[&Path], on_change: impl Fn() + Send + 'static) -> std::io::
             let mut buf = [0u8; 4096];
             let mut pending: Option<Instant> = None;
             while !flag.load(Ordering::Relaxed) {
-                let mut pfd = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+                let mut pfd = libc::pollfd {
+                    fd,
+                    events: libc::POLLIN,
+                    revents: 0,
+                };
                 let r = unsafe { libc::poll(&mut pfd, 1, 100) };
                 if r > 0 {
                     // Читаем всё накопившееся; содержимое событий не важно — обновим папку целиком.
@@ -96,12 +102,20 @@ mod tests {
             std::fs::write(d.join(format!("f{i}")), "x").unwrap();
         }
         std::thread::sleep(Duration::from_millis(500));
-        assert_eq!(hits.load(Ordering::Relaxed), 1, "пачка изменений — одно обновление");
+        assert_eq!(
+            hits.load(Ordering::Relaxed),
+            1,
+            "пачка изменений — одно обновление"
+        );
         drop(w);
         std::thread::sleep(Duration::from_millis(200));
         std::fs::write(d.join("after"), "x").unwrap();
         std::thread::sleep(Duration::from_millis(300));
-        assert_eq!(hits.load(Ordering::Relaxed), 1, "после остановки событий нет");
+        assert_eq!(
+            hits.load(Ordering::Relaxed),
+            1,
+            "после остановки событий нет"
+        );
         std::fs::remove_dir_all(&d).unwrap();
     }
 }

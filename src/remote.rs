@@ -63,18 +63,36 @@ impl Remote {
             None => (rest, "/"),
         };
         let (user, hostport) = match authority.rsplit_once('@') {
-            Some((u, h)) => (Some(String::from_utf8_lossy(&crate::percent_decode(u.split(':').next().unwrap_or(u))).into_owned()), h),
+            Some((u, h)) => (
+                Some(
+                    String::from_utf8_lossy(&crate::percent_decode(
+                        u.split(':').next().unwrap_or(u),
+                    ))
+                    .into_owned(),
+                ),
+                h,
+            ),
             None => (None, authority),
         };
         let (host, port) = match hostport.rsplit_once(':') {
-            Some((h, p)) if !h.is_empty() && p.chars().all(|c| c.is_ascii_digit()) && !p.is_empty() => (h, p.parse().ok()),
+            Some((h, p))
+                if !h.is_empty() && p.chars().all(|c| c.is_ascii_digit()) && !p.is_empty() =>
+            {
+                (h, p.parse().ok())
+            }
             _ => (hostport, None),
         };
         if host.is_empty() {
             return None;
         }
         let path = String::from_utf8_lossy(&crate::percent_decode(path)).into_owned();
-        Some(Remote { scheme, user: user.filter(|u| !u.is_empty()), host: host.to_string(), port, path })
+        Some(Remote {
+            scheme,
+            user: user.filter(|u| !u.is_empty()),
+            host: host.to_string(),
+            port,
+            path,
+        })
     }
 
     fn scheme_name(&self) -> &'static str {
@@ -90,7 +108,12 @@ impl Remote {
     /// Что монтируется целиком: сервер для SFTP/FTP/WebDAV, общая папка для SMB.
     fn share(&self) -> Option<&str> {
         match self.scheme {
-            Scheme::Smb => self.path.trim_start_matches('/').split('/').next().filter(|s| !s.is_empty()),
+            Scheme::Smb => self
+                .path
+                .trim_start_matches('/')
+                .split('/')
+                .next()
+                .filter(|s| !s.is_empty()),
             _ => None,
         }
     }
@@ -122,7 +145,12 @@ impl Remote {
     pub fn local_path(&self) -> PathBuf {
         let mp = self.mount_point();
         let rel = match self.share() {
-            Some(share) => self.path.trim_start_matches('/').strip_prefix(share).unwrap_or("").to_string(),
+            Some(share) => self
+                .path
+                .trim_start_matches('/')
+                .strip_prefix(share)
+                .unwrap_or("")
+                .to_string(),
             None => self.path.clone(),
         };
         let rel = rel.trim_start_matches('/');
@@ -134,10 +162,22 @@ impl Remote {
         let mp = self.mount_point().display().to_string();
         match self.scheme {
             Scheme::Sftp => {
-                let target = format!("{}{}:/", self.user.as_ref().map(|u| format!("{u}@")).unwrap_or_default(), self.host);
-                let mut opts = "reconnect,ServerAliveInterval=15,ServerAliveCountMax=3,idmap=user".to_string();
+                let target = format!(
+                    "{}{}:/",
+                    self.user
+                        .as_ref()
+                        .map(|u| format!("{u}@"))
+                        .unwrap_or_default(),
+                    self.host
+                );
+                let mut opts =
+                    "reconnect,ServerAliveInterval=15,ServerAliveCountMax=3,idmap=user".to_string();
                 // Без пароля — не задавать вопросов в терминал, которого нет: сразу ошибка.
-                opts.push_str(if with_password { ",password_stdin" } else { ",BatchMode=yes" });
+                opts.push_str(if with_password {
+                    ",password_stdin"
+                } else {
+                    ",BatchMode=yes"
+                });
                 if let Some(p) = self.port {
                     opts.push_str(&format!(",port={p}"));
                 }
@@ -149,7 +189,12 @@ impl Remote {
                     Scheme::Ftp => ("ftp", String::new()),
                     _ => ("webdav", String::new()),
                 };
-                let mut v = vec!["rclone".into(), "mount".into(), format!(":{backend}:{remote_path}"), mp];
+                let mut v = vec![
+                    "rclone".into(),
+                    "mount".into(),
+                    format!(":{backend}:{remote_path}"),
+                    mp,
+                ];
                 match &self.scheme {
                     Scheme::Webdav { tls } => {
                         let proto = if *tls { "https" } else { "http" };
@@ -181,7 +226,11 @@ impl Remote {
         if is_mounted(&mp) {
             return Ok(self.local_path());
         }
-        let tool = if self.scheme == Scheme::Sftp { "sshfs" } else { "rclone" };
+        let tool = if self.scheme == Scheme::Sftp {
+            "sshfs"
+        } else {
+            "rclone"
+        };
         if which(tool).is_none() {
             return Err(MountError::MissingTool(tool));
         }
@@ -198,29 +247,47 @@ impl Remote {
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|e| MountError::Failed(e.to_string()))?;
-        if let (Some(p), Scheme::Sftp) = (password, &self.scheme) {
-            if let Some(mut stdin) = child.stdin.take() {
-                let _ = writeln!(stdin, "{p}");
-            }
+        if let (Some(p), Scheme::Sftp) = (password, &self.scheme)
+            && let Some(mut stdin) = child.stdin.take()
+        {
+            let _ = writeln!(stdin, "{p}");
         }
-        let out = child.wait_with_output().map_err(|e| MountError::Failed(e.to_string()))?;
+        let out = child
+            .wait_with_output()
+            .map_err(|e| MountError::Failed(e.to_string()))?;
         if out.status.success() && wait_mounted(&mp) {
             return Ok(self.local_path());
         }
         let _ = std::fs::remove_dir(&mp);
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
         let low = err.to_lowercase();
-        if low.contains("permission denied") || low.contains("authentication") || low.contains("password") || low.contains("login") {
+        if low.contains("permission denied")
+            || low.contains("authentication")
+            || low.contains("password")
+            || low.contains("login")
+        {
             return Err(MountError::NeedPassword);
         }
-        Err(MountError::Failed(if err.is_empty() { format!("{tool} завершился с ошибкой") } else { err }))
+        Err(MountError::Failed(if err.is_empty() {
+            format!("{tool} завершился с ошибкой")
+        } else {
+            err
+        }))
     }
 }
 
 /// Отключает сетевой ресурс.
 pub fn unmount(mount_point: &Path) -> Result<(), String> {
-    let tool = if which("fusermount3").is_some() { "fusermount3" } else { "fusermount" };
-    let out = Command::new(tool).arg("-u").arg(mount_point).output().map_err(|e| e.to_string())?;
+    let tool = if which("fusermount3").is_some() {
+        "fusermount3"
+    } else {
+        "fusermount"
+    };
+    let out = Command::new(tool)
+        .arg("-u")
+        .arg(mount_point)
+        .output()
+        .map_err(|e| e.to_string())?;
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
     }
@@ -232,14 +299,18 @@ pub fn unmount(mount_point: &Path) -> Result<(), String> {
 pub fn base_dir() -> PathBuf {
     std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|| std::env::temp_dir().join(format!("conchy-files-{}", unsafe { libc::getuid() })))
+        .unwrap_or_else(|| {
+            std::env::temp_dir().join(format!("conchy-files-{}", unsafe { libc::getuid() }))
+        })
         .join("conchy-files/remote")
 }
 
 /// Подключённые сейчас сетевые ресурсы: точки монтирования внутри [`base_dir`].
 pub fn mounted() -> Vec<PathBuf> {
     let base = base_dir();
-    let Ok(s) = std::fs::read_to_string("/proc/self/mountinfo") else { return Vec::new() };
+    let Ok(s) = std::fs::read_to_string("/proc/self/mountinfo") else {
+        return Vec::new();
+    };
     s.lines()
         .filter_map(|l| l.split(' ').nth(4))
         .map(|m| PathBuf::from(m.replace("\\040", " ")))
@@ -274,12 +345,16 @@ fn obscure(password: &str) -> Result<String, MountError> {
     if let Some(mut stdin) = child.stdin.take() {
         let _ = write!(stdin, "{password}");
     }
-    let out = child.wait_with_output().map_err(|e| MountError::Failed(e.to_string()))?;
+    let out = child
+        .wait_with_output()
+        .map_err(|e| MountError::Failed(e.to_string()))?;
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
 fn which(cmd: &str) -> Option<PathBuf> {
-    std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join(cmd)).find(|p| p.is_file())
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .map(|d| d.join(cmd))
+        .find(|p| p.is_file())
 }
 
 #[cfg(test)]
@@ -290,17 +365,37 @@ mod tests {
     fn parses_addresses() {
         let r = Remote::parse("sftp://ivan@server.lan:2222/home/ivan/Мои%20документы").unwrap();
         assert_eq!(r.scheme, Scheme::Sftp);
-        assert_eq!((r.user.as_deref(), r.host.as_str(), r.port), (Some("ivan"), "server.lan", Some(2222)));
+        assert_eq!(
+            (r.user.as_deref(), r.host.as_str(), r.port),
+            (Some("ivan"), "server.lan", Some(2222))
+        );
         assert_eq!(r.path, "/home/ivan/Мои документы");
         assert_eq!(r.label(), "ivan@server.lan");
-        assert!(r.mount_point().ends_with("conchy-files/remote/sftp-ivan@server.lan-2222"));
-        assert!(r.local_path().ends_with("sftp-ivan@server.lan-2222/home/ivan/Мои документы"));
+        assert!(
+            r.mount_point()
+                .ends_with("conchy-files/remote/sftp-ivan@server.lan-2222")
+        );
+        assert!(
+            r.local_path()
+                .ends_with("sftp-ivan@server.lan-2222/home/ivan/Мои документы")
+        );
 
         let s = Remote::parse("smb://nas/Музыка/Rock").unwrap();
         assert_eq!(s.label(), "nas/Музыка");
-        assert!(s.local_path().ends_with("smb-nas_Музыка/Rock"), "{:?}", s.local_path());
-        assert_eq!(Remote::parse("davs://cloud.example.org").unwrap().scheme, Scheme::Webdav { tls: true });
-        assert_eq!(Remote::parse("sftp://a:secret@h/").unwrap().user.as_deref(), Some("a"), "пароль из адреса не берём");
+        assert!(
+            s.local_path().ends_with("smb-nas_Музыка/Rock"),
+            "{:?}",
+            s.local_path()
+        );
+        assert_eq!(
+            Remote::parse("davs://cloud.example.org").unwrap().scheme,
+            Scheme::Webdav { tls: true }
+        );
+        assert_eq!(
+            Remote::parse("sftp://a:secret@h/").unwrap().user.as_deref(),
+            Some("a"),
+            "пароль из адреса не берём"
+        );
         assert!(Remote::parse("http://x").is_none() && Remote::parse("sftp:///x").is_none());
     }
 
@@ -312,10 +407,18 @@ mod tests {
         assert!(cmd[4].contains("BatchMode=yes") && cmd[4].contains("port=2222"));
         assert!(r.mount_command(true, None)[4].contains("password_stdin"));
 
-        let s = Remote::parse("smb://user@nas/share/dir").unwrap().mount_command(true, Some("OBSC"));
+        let s = Remote::parse("smb://user@nas/share/dir")
+            .unwrap()
+            .mount_command(true, Some("OBSC"));
         assert_eq!(s[0..3], ["rclone", "mount", ":smb:share"]);
-        assert!(s.contains(&"--smb-host=nas".into()) && s.contains(&"--smb-user=user".into()) && s.contains(&"--smb-pass=OBSC".into()));
-        let w = Remote::parse("davs://cloud:8443/").unwrap().mount_command(false, None);
+        assert!(
+            s.contains(&"--smb-host=nas".into())
+                && s.contains(&"--smb-user=user".into())
+                && s.contains(&"--smb-pass=OBSC".into())
+        );
+        let w = Remote::parse("davs://cloud:8443/")
+            .unwrap()
+            .mount_command(false, None);
         assert!(w.contains(&"--webdav-url=https://cloud:8443".into()));
     }
 }

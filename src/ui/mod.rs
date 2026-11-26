@@ -27,8 +27,9 @@ use conchy_files::settings::{FilesConfig, FolderSize, Settings, SortBy};
 use conchy_files::{icons, mime, trash, watch};
 use futures::StreamExt;
 use gpui::{
-    App, Context, FocusHandle, KeyBinding, KeyDownEvent, Modifiers, MouseButton, MouseDownEvent, NavigationDirection,
-    ScrollStrategy, Task, Timer, UniformListScrollHandle, Window, actions, div, prelude::*, px, rgb,
+    App, Context, FocusHandle, KeyBinding, KeyDownEvent, Modifiers, MouseButton, MouseDownEvent,
+    NavigationDirection, ScrollStrategy, Task, Timer, UniformListScrollHandle, Window, actions,
+    div, prelude::*, px, rgb,
 };
 
 pub use appchooser::{cancel_app_chooser, open_app_chooser, update_app_choices};
@@ -41,10 +42,42 @@ use field::TextField;
 actions!(
     conchy_files,
     [
-        SelectNext, SelectPrev, ExtendNext, ExtendPrev, SelectFirst, SelectLast, PageDown, PageUp, OpenSelected,
-        GoBack, GoForward, GoUp, GoHome, EditLocation, ToggleHidden, Reload, CloseWindow, SelectAll, Escape,
-        CutFiles, CopyFiles, PasteFiles, RenameItem, NewFolder, TrashFiles, DeleteFiles, Undo, TogglePanel,
-        ShowPanel, StartSearch, Redo, ViewIcons, ViewList, ViewCompact, SelectLeft, SelectRight
+        SelectNext,
+        SelectPrev,
+        ExtendNext,
+        ExtendPrev,
+        SelectFirst,
+        SelectLast,
+        PageDown,
+        PageUp,
+        OpenSelected,
+        GoBack,
+        GoForward,
+        GoUp,
+        GoHome,
+        EditLocation,
+        ToggleHidden,
+        Reload,
+        CloseWindow,
+        SelectAll,
+        Escape,
+        CutFiles,
+        CopyFiles,
+        PasteFiles,
+        RenameItem,
+        NewFolder,
+        TrashFiles,
+        DeleteFiles,
+        Undo,
+        TogglePanel,
+        ShowPanel,
+        StartSearch,
+        Redo,
+        ViewIcons,
+        ViewList,
+        ViewCompact,
+        SelectLeft,
+        SelectRight
     ]
 );
 
@@ -223,7 +256,10 @@ impl FilesWindow {
         let (location, select) = if start.is_dir() && !select_item {
             (Target::Dir(start), Vec::new())
         } else {
-            let parent = start.parent().map(Path::to_path_buf).unwrap_or_else(places::home);
+            let parent = start
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_else(places::home);
             (Target::Dir(parent), vec![start])
         };
         let mut this = Self {
@@ -332,7 +368,9 @@ impl FilesWindow {
         if cache_cfg(&old) != cache_cfg(&self.config) {
             self.configure_cache(cx);
         }
-        if old.icon_theme != self.config.icon_theme && icons::set_theme(self.config.icon_theme.as_deref()) {
+        if old.icon_theme != self.config.icon_theme
+            && icons::set_theme(self.config.icon_theme.as_deref())
+        {
             reload = true;
         }
         let sort = sort_from(&self.config);
@@ -342,8 +380,12 @@ impl FilesWindow {
         }
         if self.config.show_hidden != self.show_hidden {
             self.show_hidden = self.config.show_hidden;
-            let hidden: HashSet<PathBuf> =
-                self.rows.iter().filter(|r| r.entry.is_hidden()).map(|r| r.entry.path.clone()).collect();
+            let hidden: HashSet<PathBuf> = self
+                .rows
+                .iter()
+                .filter(|r| r.entry.is_hidden())
+                .map(|r| r.entry.path.clone())
+                .collect();
             if !self.show_hidden {
                 self.selected.retain(|p| !hidden.contains(p));
             }
@@ -466,10 +508,23 @@ impl FilesWindow {
             Target::Trash => None,
         };
         self.rebuild_visible();
-        let present: HashSet<&Path> = self.visible.iter().map(|&i| self.rows[i].entry.path.as_path()).collect();
+        let present: HashSet<&Path> = self
+            .visible
+            .iter()
+            .map(|&i| self.rows[i].entry.path.as_path())
+            .collect();
         if !select.is_empty() {
-            self.selected = select.iter().filter(|p| present.contains(p.as_path())).cloned().collect();
-            let first = self.visible.iter().map(|&i| &self.rows[i].entry.path).find(|p| self.selected.contains(*p)).cloned();
+            self.selected = select
+                .iter()
+                .filter(|p| present.contains(p.as_path()))
+                .cloned()
+                .collect();
+            let first = self
+                .visible
+                .iter()
+                .map(|&i| &self.rows[i].entry.path)
+                .find(|p| self.selected.contains(*p))
+                .cloned();
             if let Some(first) = first {
                 self.cursor = Some(first);
                 self.anchor = self.cursor.clone();
@@ -477,7 +532,11 @@ impl FilesWindow {
             }
         } else {
             self.selected.retain(|p| present.contains(p.as_path()));
-            if self.cursor.as_ref().is_some_and(|c| !present.contains(c.as_path())) {
+            if self
+                .cursor
+                .as_ref()
+                .is_some_and(|c| !present.contains(c.as_path()))
+            {
                 self.cursor = None;
             }
         }
@@ -486,7 +545,9 @@ impl FilesWindow {
     fn rebuild_visible(&mut self) {
         let hidden = self.show_hidden;
         self.visible = (0..self.rows.len())
-            .filter(|&i| (hidden || !self.rows[i].entry.is_hidden()) && !self.pick_hides(&self.rows[i].entry))
+            .filter(|&i| {
+                (hidden || !self.rows[i].entry.is_hidden()) && !self.pick_hides(&self.rows[i].entry)
+            })
             .collect();
     }
 
@@ -508,8 +569,18 @@ impl FilesWindow {
             SortKey::Modified => SortBy::Modified,
         };
         self.config.sort_ascending = self.sort.ascending;
-        let order = if self.sort.ascending { "ascending" } else { "descending" };
-        self.save_settings(vec![("view.sort-by", self.config.sort_by.as_str().into()), ("view.sort-order", order.into())], cx);
+        let order = if self.sort.ascending {
+            "ascending"
+        } else {
+            "descending"
+        };
+        self.save_settings(
+            vec![
+                ("view.sort-by", self.config.sort_by.as_str().into()),
+                ("view.sort-order", order.into()),
+            ],
+            cx,
+        );
         cx.notify();
     }
 
@@ -518,12 +589,18 @@ impl FilesWindow {
         cx.spawn(async move |this, cx| {
             loop {
                 Timer::after(Duration::from_secs(2)).await;
-                let (mounts, remotes) =
-                    cx.background_executor().spawn(async { (places::mounts(), conchy_files::remote::mounted()) }).await;
+                let (mounts, remotes) = cx
+                    .background_executor()
+                    .spawn(async { (places::mounts(), conchy_files::remote::mounted()) })
+                    .await;
                 let alive = this
                     .update(cx, |this, cx| {
                         // Сравниваем с точностью до мегабайта, чтобы не перерисовывать из-за логов.
-                        let key = |m: &[Mount]| m.iter().map(|x| (x.device.clone(), x.free >> 20)).collect::<Vec<_>>();
+                        let key = |m: &[Mount]| {
+                            m.iter()
+                                .map(|x| (x.device.clone(), x.free >> 20))
+                                .collect::<Vec<_>>()
+                        };
                         if key(&this.mounts) != key(&mounts) {
                             this.mounts = mounts;
                             cx.notify();
@@ -554,12 +631,11 @@ impl FilesWindow {
 
     fn set_location(&mut self, target: Target, mut select: Vec<PathBuf>, cx: &mut Context<Self>) {
         // Поднялись выше — выделяем папку, из которой пришли (как Thunar).
-        if select.is_empty() {
-            if let (Target::Dir(old), Target::Dir(new)) = (&self.location, &target) {
-                if let Some(child) = old.ancestors().find(|a| a.parent() == Some(new.as_path())) {
-                    select.push(child.to_path_buf());
-                }
-            }
+        if select.is_empty()
+            && let (Target::Dir(old), Target::Dir(new)) = (&self.location, &target)
+            && let Some(child) = old.ancestors().find(|a| a.parent() == Some(new.as_path()))
+        {
+            select.push(child.to_path_buf());
         }
         self.location = target;
         self.rows.clear();
@@ -649,7 +725,10 @@ impl FilesWindow {
     /// Открывает строку: папку — в этом окне, файл — программой по умолчанию.
     pub(crate) fn open_row(&mut self, ix: usize, cx: &mut Context<Self>) {
         if self.in_trash() {
-            return self.notice("Чтобы открыть файл из корзины, сначала восстановите его", cx);
+            return self.notice(
+                "Чтобы открыть файл из корзины, сначала восстановите его",
+                cx,
+            );
         }
         if self.pick_open_row(ix, cx) {
             return;
@@ -682,9 +761,16 @@ impl FilesWindow {
             return self.open_row(dir_ix, cx);
         }
         if self.in_trash() {
-            return self.notice("Чтобы открыть файл из корзины, сначала восстановите его", cx);
+            return self.notice(
+                "Чтобы открыть файл из корзины, сначала восстановите его",
+                cx,
+            );
         }
-        let files: Vec<PathBuf> = rows.iter().filter(|&&i| !self.rows[i].entry.broken).map(|&i| self.rows[i].entry.path.clone()).collect();
+        let files: Vec<PathBuf> = rows
+            .iter()
+            .filter(|&&i| !self.rows[i].entry.broken)
+            .map(|&i| self.rows[i].entry.path.clone())
+            .collect();
         if !files.is_empty() {
             self.open_files(files, cx);
         }
@@ -692,17 +778,27 @@ impl FilesWindow {
 
     /// Индексы `rows` выделенных строк в порядке показа.
     pub(crate) fn selected_rows(&self) -> Vec<usize> {
-        self.visible.iter().copied().filter(|&i| self.selected.contains(&self.rows[i].entry.path)).collect()
+        self.visible
+            .iter()
+            .copied()
+            .filter(|&i| self.selected.contains(&self.rows[i].entry.path))
+            .collect()
     }
 
     /// Шаг стрелок вверх-вниз: строка в списке, ряд плиток в сетке.
     fn row_step(&self) -> isize {
-        if self.view_mode == grid::ViewMode::List { 1 } else { self.grid_cols.max(1) as isize }
+        if self.view_mode == grid::ViewMode::List {
+            1
+        } else {
+            self.grid_cols.max(1) as isize
+        }
     }
 
     fn cursor_pos(&self) -> Option<usize> {
         let c = self.cursor.as_ref()?;
-        self.visible.iter().position(|&i| self.rows[i].entry.path == *c)
+        self.visible
+            .iter()
+            .position(|&i| self.rows[i].entry.path == *c)
     }
 
     fn scroll_to_cursor(&mut self) {
@@ -714,7 +810,11 @@ impl FilesWindow {
     /// Нажатие на строку `pos` (позиция в видимом списке) с учётом Ctrl и Shift.
     pub(crate) fn click_row(&mut self, pos: usize, m: Modifiers) {
         // Пикер без мультивыбора: Ctrl и Shift не расширяют выделение.
-        let m = if self.pick_single_only() { Modifiers::default() } else { m };
+        let m = if self.pick_single_only() {
+            Modifiers::default()
+        } else {
+            m
+        };
         self.pick_clicked(self.visible[pos]);
         let path = self.rows[self.visible[pos]].entry.path.clone();
         if m.shift {
@@ -738,10 +838,17 @@ impl FilesWindow {
         let from = self
             .anchor
             .as_ref()
-            .and_then(|a| self.visible.iter().position(|&i| self.rows[i].entry.path == *a))
+            .and_then(|a| {
+                self.visible
+                    .iter()
+                    .position(|&i| self.rows[i].entry.path == *a)
+            })
             .unwrap_or(to);
         let (a, b) = (from.min(to), from.max(to));
-        self.selected = self.visible[a..=b].iter().map(|&i| self.rows[i].entry.path.clone()).collect();
+        self.selected = self.visible[a..=b]
+            .iter()
+            .map(|&i| self.rows[i].entry.path.clone())
+            .collect();
     }
 
     fn move_cursor(&mut self, delta: isize, extend: bool, cx: &mut Context<Self>) {
@@ -787,7 +894,10 @@ impl FilesWindow {
         }
         let ks = &ev.keystroke;
         let m = &ks.modifiers;
-        let Some(ch) = ks.key_char.clone().filter(|c| !m.control && !m.alt && !m.platform && !c.chars().any(char::is_control))
+        let Some(ch) = ks
+            .key_char
+            .clone()
+            .filter(|c| !m.control && !m.alt && !m.platform && !c.chars().any(char::is_control))
         else {
             return;
         };
@@ -800,7 +910,11 @@ impl FilesWindow {
         self.typeahead.0.push_str(&ch);
         self.typeahead.1 = Instant::now();
         let prefix = self.typeahead.0.to_lowercase();
-        if let Some(pos) = self.visible.iter().position(|&i| self.rows[i].entry.name.to_lowercase().starts_with(&prefix)) {
+        if let Some(pos) = self
+            .visible
+            .iter()
+            .position(|&i| self.rows[i].entry.name.to_lowercase().starts_with(&prefix))
+        {
             self.click_row(pos, Modifiers::default());
             self.list_scroll.scroll_to_item(pos, ScrollStrategy::Top);
         }
@@ -828,15 +942,19 @@ impl FilesWindow {
         match ks.key.as_str() {
             "escape" => self.location_edit = None,
             "enter" => {
-                let text = self.location_edit.take().map(|f| f.text).unwrap_or_default();
+                let text = self
+                    .location_edit
+                    .take()
+                    .map(|f| f.text)
+                    .unwrap_or_default();
                 self.go_to_typed(text.trim(), cx);
             }
             "tab" => {
-                if let Some(f) = &mut self.location_edit {
-                    if let Some(done) = complete_path(&f.text) {
-                        let len = done.len();
-                        *f = TextField::new(done, len..len);
-                    }
+                if let Some(f) = &mut self.location_edit
+                    && let Some(done) = complete_path(&f.text)
+                {
+                    let len = done.len();
+                    *f = TextField::new(done, len..len);
                 }
             }
             _ => {
@@ -864,7 +982,10 @@ impl FilesWindow {
         if text.contains("://") {
             return match conchy_files::remote::Remote::parse(text) {
                 Some(r) => self.mount_remote(r, None, cx),
-                None => self.notice("Поддерживаются sftp://, smb://, ftp://, dav:// и davs://", cx),
+                None => self.notice(
+                    "Поддерживаются sftp://, smb://, ftp://, dav:// и davs://",
+                    cx,
+                ),
             };
         }
         let path = match text.strip_prefix('~') {
@@ -877,7 +998,9 @@ impl FilesWindow {
         match std::fs::metadata(&path) {
             Ok(m) if m.is_dir() => self.navigate(Target::Dir(path), cx),
             Ok(_) => {
-                let Some(parent) = path.parent().map(Path::to_path_buf) else { return };
+                let Some(parent) = path.parent().map(Path::to_path_buf) else {
+                    return;
+                };
                 if Target::Dir(parent.clone()) != self.location {
                     self.back.push(self.location.clone());
                     self.forward.clear();
@@ -905,19 +1028,31 @@ impl FilesWindow {
     }
 
     pub(crate) fn select_all(&mut self, cx: &mut Context<Self>) {
-        self.selected = self.visible.iter().map(|&i| self.rows[i].entry.path.clone()).collect();
+        self.selected = self
+            .visible
+            .iter()
+            .map(|&i| self.rows[i].entry.path.clone())
+            .collect();
         cx.notify();
     }
 
     pub(crate) fn toggle_hidden(&mut self, cx: &mut Context<Self>) {
         self.show_hidden = !self.show_hidden;
         self.rebuild_visible();
-        let present: HashSet<PathBuf> = self.visible.iter().map(|&i| self.rows[i].entry.path.clone()).collect();
+        let present: HashSet<PathBuf> = self
+            .visible
+            .iter()
+            .map(|&i| self.rows[i].entry.path.clone())
+            .collect();
         self.selected.retain(|p| present.contains(p));
         self.scroll_to_cursor();
         self.config.show_hidden = self.show_hidden;
         self.save_settings(vec![("view.show-hidden", self.show_hidden.to_string())], cx);
-        let state = if self.show_hidden { "показаны" } else { "скрыты" };
+        let state = if self.show_hidden {
+            "показаны"
+        } else {
+            "скрыты"
+        };
         self.notice(format!("Скрытые файлы {state} (Ctrl+H)"), cx);
     }
 
@@ -961,7 +1096,11 @@ fn read_location(
                 let mut e = Entry::from_path(&l.item.file).ok()?;
                 e.name = places::display_name(&l.item.original);
                 e.mime = mime::db().guess(&l.item.file, &e.name, e.is_dir);
-                e.trash = Some(TrashInfo { original: l.item.original, deleted: l.deleted, info: l.item.info });
+                e.trash = Some(TrashInfo {
+                    original: l.item.original,
+                    deleted: l.deleted,
+                    info: l.item.info,
+                });
                 Some(e)
             })
             .collect(),
@@ -984,7 +1123,11 @@ fn sort_from(c: &FilesConfig) -> Sort {
         SortBy::Type => SortKey::Type,
         SortBy::Modified => SortKey::Modified,
     };
-    Sort { key, ascending: c.sort_ascending, folders_first: c.folders_first }
+    Sort {
+        key,
+        ascending: c.sort_ascending,
+        folders_first: c.folders_first,
+    }
 }
 
 /// Строка списка: подписи размера и даты готовятся сразу, чтобы отрисовка была дешёвой.
@@ -1000,7 +1143,13 @@ fn make_row(e: Entry, icon: Option<PathBuf>, kind: String) -> Row {
         Some(_) => "—".into(),
         None => dir::format_date(e.mtime, now),
     };
-    Row { entry: e, icon, kind, size, date }
+    Row {
+        entry: e,
+        icon,
+        kind,
+        size,
+        date,
+    }
 }
 
 /// Иконка и подпись колонки «Тип» (в корзине — исходная папка).
@@ -1013,7 +1162,11 @@ fn icon_and_kind(e: &Entry, special: &HashMap<PathBuf, String>) -> (Option<PathB
     };
     let icon = icons::icons().lookup(&names, 16);
     let kind = match &e.trash {
-        Some(t) => t.original.parent().map(|p| p.display().to_string()).unwrap_or_default(),
+        Some(t) => t
+            .original
+            .parent()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default(),
         None if e.broken => "Битая ссылка".into(),
         None if e.is_symlink => format!("Ссылка: {}", db.describe(&e.mime)),
         None => db.describe(&e.mime),
@@ -1053,7 +1206,11 @@ fn complete_path(text: &str) -> Option<String> {
     names.sort();
     let first = names.first()?.0.clone();
     let common: String = names.iter().fold(first, |acc, (n, _)| {
-        acc.chars().zip(n.chars()).take_while(|(a, b)| a == b).map(|(a, _)| a).collect()
+        acc.chars()
+            .zip(n.chars())
+            .take_while(|(a, b)| a == b)
+            .map(|(a, _)| a)
+            .collect()
     });
     let mut out = format!("{dir}{common}");
     if names.len() == 1 && names[0].1 {
@@ -1067,7 +1224,11 @@ impl Render for FilesWindow {
         self.update_title(window);
         self.pick_frame_drawn();
         self.sync_panel(cx);
-        let panel = if self.pick.is_some() { None } else { self.render_panel(cx) };
+        let panel = if self.pick.is_some() {
+            None
+        } else {
+            self.render_panel(cx)
+        };
         let pick_bar = self.render_pick_bar(cx);
         let sidebar = self.render_sidebar(cx).into_any_element();
         let list = self.render_list(window, cx).into_any_element();
@@ -1082,10 +1243,18 @@ impl Render for FilesWindow {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
             // В сетке вверх-вниз — на ряд, влево-вправо — на плитку; в списке влево-вправо не нужны.
-            .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.move_cursor(this.row_step(), false, cx)))
-            .on_action(cx.listener(|this, _: &SelectPrev, _, cx| this.move_cursor(-this.row_step(), false, cx)))
-            .on_action(cx.listener(|this, _: &ExtendNext, _, cx| this.move_cursor(this.row_step(), true, cx)))
-            .on_action(cx.listener(|this, _: &ExtendPrev, _, cx| this.move_cursor(-this.row_step(), true, cx)))
+            .on_action(cx.listener(|this, _: &SelectNext, _, cx| {
+                this.move_cursor(this.row_step(), false, cx)
+            }))
+            .on_action(cx.listener(|this, _: &SelectPrev, _, cx| {
+                this.move_cursor(-this.row_step(), false, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ExtendNext, _, cx| {
+                this.move_cursor(this.row_step(), true, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ExtendPrev, _, cx| {
+                this.move_cursor(-this.row_step(), true, cx)
+            }))
             .on_action(cx.listener(|this, _: &SelectRight, _, cx| {
                 if this.view_mode != grid::ViewMode::List {
                     this.move_cursor(1, false, cx)
@@ -1096,11 +1265,21 @@ impl Render for FilesWindow {
                     this.move_cursor(-1, false, cx)
                 }
             }))
-            .on_action(cx.listener(|this, _: &ViewIcons, _, cx| this.set_view(grid::ViewMode::Icons, cx)))
-            .on_action(cx.listener(|this, _: &ViewList, _, cx| this.set_view(grid::ViewMode::List, cx)))
-            .on_action(cx.listener(|this, _: &ViewCompact, _, cx| this.set_view(grid::ViewMode::Compact, cx)))
-            .on_action(cx.listener(|this, _: &SelectFirst, _, cx| this.move_cursor(isize::MIN, false, cx)))
-            .on_action(cx.listener(|this, _: &SelectLast, _, cx| this.move_cursor(isize::MAX, false, cx)))
+            .on_action(
+                cx.listener(|this, _: &ViewIcons, _, cx| this.set_view(grid::ViewMode::Icons, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &ViewList, _, cx| this.set_view(grid::ViewMode::List, cx)),
+            )
+            .on_action(cx.listener(|this, _: &ViewCompact, _, cx| {
+                this.set_view(grid::ViewMode::Compact, cx)
+            }))
+            .on_action(
+                cx.listener(|this, _: &SelectFirst, _, cx| this.move_cursor(isize::MIN, false, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &SelectLast, _, cx| this.move_cursor(isize::MAX, false, cx)),
+            )
             .on_action(cx.listener(|this, _: &PageDown, _, cx| this.move_cursor(15, false, cx)))
             .on_action(cx.listener(|this, _: &PageUp, _, cx| this.move_cursor(-15, false, cx)))
             .on_action(cx.listener(Self::open_selected))
@@ -1119,12 +1298,24 @@ impl Render for FilesWindow {
             .on_action(cx.listener(|this, _: &SelectAll, _, cx| this.select_all(cx)))
             .on_action(cx.listener(Self::escape))
             .on_action(cx.listener(|this, _: &CutFiles, _, cx| this.run_cmd(actions::Cmd::Cut, cx)))
-            .on_action(cx.listener(|this, _: &CopyFiles, _, cx| this.run_cmd(actions::Cmd::Copy, cx)))
-            .on_action(cx.listener(|this, _: &PasteFiles, _, cx| this.run_cmd(actions::Cmd::Paste, cx)))
-            .on_action(cx.listener(|this, _: &RenameItem, _, cx| this.run_cmd(actions::Cmd::Rename, cx)))
-            .on_action(cx.listener(|this, _: &NewFolder, _, cx| this.run_cmd(actions::Cmd::NewFolder, cx)))
-            .on_action(cx.listener(|this, _: &TrashFiles, _, cx| this.run_cmd(actions::Cmd::Trash, cx)))
-            .on_action(cx.listener(|this, _: &DeleteFiles, _, cx| this.run_cmd(actions::Cmd::Delete, cx)))
+            .on_action(
+                cx.listener(|this, _: &CopyFiles, _, cx| this.run_cmd(actions::Cmd::Copy, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &PasteFiles, _, cx| this.run_cmd(actions::Cmd::Paste, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &RenameItem, _, cx| this.run_cmd(actions::Cmd::Rename, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &NewFolder, _, cx| this.run_cmd(actions::Cmd::NewFolder, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &TrashFiles, _, cx| this.run_cmd(actions::Cmd::Trash, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &DeleteFiles, _, cx| this.run_cmd(actions::Cmd::Delete, cx)),
+            )
             .on_action(cx.listener(|this, _: &Undo, _, cx| this.run_cmd(actions::Cmd::Undo, cx)))
             .on_action(cx.listener(|this, _: &TogglePanel, _, cx| this.toggle_panel(cx)))
             .on_action(cx.listener(|this, _: &ShowPanel, _, cx| this.show_panel(cx)))
@@ -1194,9 +1385,18 @@ mod tests {
         std::fs::create_dir_all(d.join("Довольно")).unwrap();
         std::fs::write(d.join("Музыка.txt"), "").unwrap();
         let base = d.display().to_string();
-        assert_eq!(complete_path(&format!("{base}/Док")), Some(format!("{base}/Документы/")));
-        assert_eq!(complete_path(&format!("{base}/Д")), Some(format!("{base}/До")));
-        assert_eq!(complete_path(&format!("{base}/Му")), Some(format!("{base}/Музыка.txt")));
+        assert_eq!(
+            complete_path(&format!("{base}/Док")),
+            Some(format!("{base}/Документы/"))
+        );
+        assert_eq!(
+            complete_path(&format!("{base}/Д")),
+            Some(format!("{base}/До"))
+        );
+        assert_eq!(
+            complete_path(&format!("{base}/Му")),
+            Some(format!("{base}/Музыка.txt"))
+        );
         assert_eq!(complete_path(&format!("{base}/Я")), None);
         std::fs::remove_dir_all(&d).unwrap();
     }

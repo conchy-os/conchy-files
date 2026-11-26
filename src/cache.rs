@@ -42,7 +42,11 @@ pub struct DiskCache {
 
 impl DiskCache {
     pub fn new(dir: PathBuf, max_bytes: u64, max_age: Duration) -> Self {
-        DiskCache { dir, max_bytes, max_age }
+        DiskCache {
+            dir,
+            max_bytes,
+            max_age,
+        }
     }
 
     /// Удаляет весь кеш (когда его выключили в настройках).
@@ -75,7 +79,12 @@ impl DiskCache {
         let path = self.file_for(&root);
         let tmp = path.with_extension(format!("tmp{}", std::process::id()));
         {
-            let mut f = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
+            let mut f = fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode(0o600)
+                .open(&tmp)?;
             f.write_all(&data)?;
         }
         fs::rename(&tmp, &path)?;
@@ -88,12 +97,18 @@ impl DiskCache {
     /// не открывавшиеся дольше `max_age`, забытые временные файлы, и всё сверх лимита.
     /// Возвращает, сколько файлов удалено.
     pub fn cleanup(&self) -> usize {
-        let Ok(rd) = fs::read_dir(&self.dir) else { return 0 };
+        let Ok(rd) = fs::read_dir(&self.dir) else {
+            return 0;
+        };
         let now = SystemTime::now();
         let mut removed = 0;
         for e in rd.flatten() {
             let p = e.path();
-            let age = e.metadata().ok().and_then(|m| m.modified().ok()).and_then(|t| now.duration_since(t).ok());
+            let age = e
+                .metadata()
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| now.duration_since(t).ok());
             let stale = match p.extension().and_then(|x| x.to_str()) {
                 Some("bin") => match read_root(&p) {
                     None => true,
@@ -114,15 +129,22 @@ impl DiskCache {
     /// Папки другого раздела (сканер туда не заходит) остаются.
     fn drop_nested(&self, root: &Path, keep: &Path) {
         use std::os::unix::fs::MetadataExt;
-        let Ok(dev) = fs::metadata(root).map(|m| m.dev()) else { return };
-        let Ok(rd) = fs::read_dir(&self.dir) else { return };
+        let Ok(dev) = fs::metadata(root).map(|m| m.dev()) else {
+            return;
+        };
+        let Ok(rd) = fs::read_dir(&self.dir) else {
+            return;
+        };
         for e in rd.flatten() {
             let p = e.path();
             if p == keep {
                 continue;
             }
             let Some(other) = read_root(&p) else { continue };
-            if other != root && other.starts_with(root) && fs::metadata(&other).is_ok_and(|m| m.dev() == dev) {
+            if other != root
+                && other.starts_with(root)
+                && fs::metadata(&other).is_ok_and(|m| m.dev() == dev)
+            {
                 let _ = fs::remove_file(&p);
             }
         }
@@ -161,7 +183,9 @@ impl DiskCache {
 
     /// Держит кеш в пределах `max_bytes`, удаляя самые давние записи (кроме `keep`).
     fn evict(&self, keep: &Path) {
-        let Ok(rd) = fs::read_dir(&self.dir) else { return };
+        let Ok(rd) = fs::read_dir(&self.dir) else {
+            return;
+        };
         let mut files: Vec<(SystemTime, u64, PathBuf)> = rd
             .flatten()
             .filter_map(|e| {
@@ -185,9 +209,16 @@ impl DiskCache {
 
 /// Ключ записи: раздел (по UUID, если есть) и путь. FNV-1a — стабилен между версиями Rust.
 fn key(root: &Path) -> String {
-    let volume = crate::places::mount_of(root).map(|(dev, _)| volume_id(&dev)).unwrap_or_default();
+    let volume = crate::places::mount_of(root)
+        .map(|(dev, _)| volume_id(&dev))
+        .unwrap_or_default();
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in volume.as_bytes().iter().chain(b"\0").chain(root.as_os_str().as_encoded_bytes()) {
+    for b in volume
+        .as_bytes()
+        .iter()
+        .chain(b"\0")
+        .chain(root.as_os_str().as_encoded_bytes())
+    {
         h ^= *b as u64;
         h = h.wrapping_mul(0x0100_0000_01b3);
     }
@@ -196,7 +227,9 @@ fn key(root: &Path) -> String {
 
 /// UUID файловой системы устройства (`/dev/disk/by-uuid`), иначе само имя устройства.
 fn volume_id(device: &str) -> String {
-    let Ok(real) = fs::canonicalize(device) else { return device.to_string() };
+    let Ok(real) = fs::canonicalize(device) else {
+        return device.to_string();
+    };
     fs::read_dir("/dev/disk/by-uuid")
         .ok()
         .and_then(|rd| {
@@ -248,8 +281,13 @@ pub fn encode(tree: &Tree, scanned_at: i64, took_ms: u64, errors: u64) -> Vec<u8
 pub fn read_root(path: &Path) -> Option<PathBuf> {
     use std::io::Read;
     let mut head = vec![0u8; 8 + 10 + 4096];
-    let n = fs::File::open(path).and_then(|mut f| f.read(&mut head)).ok()?;
-    let mut r = Reader { b: head[..n].strip_prefix(MAGIC.as_slice())?, i: 0 };
+    let n = fs::File::open(path)
+        .and_then(|mut f| f.read(&mut head))
+        .ok()?;
+    let mut r = Reader {
+        b: head[..n].strip_prefix(MAGIC.as_slice())?,
+        i: 0,
+    };
     let root = r.str().ok()?;
     Some(PathBuf::from(&*root))
 }
@@ -275,7 +313,10 @@ impl Reader<'_> {
 
     fn str(&mut self) -> io::Result<Box<str>> {
         let len = self.var()? as usize;
-        let s = self.b.get(self.i..self.i.checked_add(len).ok_or_else(bad)?).ok_or_else(bad)?;
+        let s = self
+            .b
+            .get(self.i..self.i.checked_add(len).ok_or_else(bad)?)
+            .ok_or_else(bad)?;
         self.i += len;
         Ok(String::from_utf8_lossy(s).into())
     }
@@ -287,7 +328,16 @@ impl Reader<'_> {
         let size = self.var()?;
         let alloc = self.var()?;
         let kids = if is_dir { self.var()? } else { 0 };
-        Ok((RawNode { name, is_dir, size, alloc, children: Vec::new() }, kids))
+        Ok((
+            RawNode {
+                name,
+                is_dir,
+                size,
+                alloc,
+                children: Vec::new(),
+            },
+            kids,
+        ))
     }
 }
 
@@ -298,10 +348,16 @@ fn bad() -> io::Error {
 /// Байты → дерево. Любая порча данных — ошибка, а не паника.
 pub fn decode(data: &[u8]) -> io::Result<Cached> {
     let after_magic = data.strip_prefix(MAGIC.as_slice()).ok_or_else(bad)?;
-    let mut head = Reader { b: after_magic, i: 0 };
+    let mut head = Reader {
+        b: after_magic,
+        i: 0,
+    };
     head.str()?;
     let body = &after_magic[head.i..];
-    let declared = body.get(..4).map(|b| u32::from_le_bytes(b.try_into().unwrap()) as usize).ok_or_else(bad)?;
+    let declared = body
+        .get(..4)
+        .map(|b| u32::from_le_bytes(b.try_into().unwrap()) as usize)
+        .ok_or_else(bad)?;
     // LZ4 сжимает не сильнее ~255 раз: больший заявленный размер — порча, а не данные.
     if declared > MAX_RAW || declared > body.len().saturating_mul(256) {
         return Err(bad());
@@ -328,7 +384,12 @@ pub fn decode(data: &[u8]) -> io::Result<Cached> {
                     if r.i != raw.len() {
                         return Err(bad());
                     }
-                    return Ok(Cached { tree: Tree::from_raw(done), scanned_at, took_ms, errors });
+                    return Ok(Cached {
+                        tree: Tree::from_raw(done),
+                        scanned_at,
+                        took_ms,
+                        errors,
+                    });
                 }
             }
             continue;
@@ -350,7 +411,12 @@ mod tests {
     use crate::scan::{Progress, ScanOptions, scan};
 
     fn sample() -> Tree {
-        let f = |n: &str, s: u64| RawNode { name: n.into(), size: s, alloc: s, ..Default::default() };
+        let f = |n: &str, s: u64| RawNode {
+            name: n.into(),
+            size: s,
+            alloc: s,
+            ..Default::default()
+        };
         Tree::from_raw(RawNode {
             name: "/data/Мои файлы".into(),
             is_dir: true,
@@ -358,7 +424,11 @@ mod tests {
             alloc: 1360,
             children: vec![
                 f("a.mp4", 1000),
-                RawNode { name: "пусто".into(), is_dir: true, ..Default::default() },
+                RawNode {
+                    name: "пусто".into(),
+                    is_dir: true,
+                    ..Default::default()
+                },
                 RawNode {
                     name: "d".into(),
                     is_dir: true,
@@ -387,7 +457,10 @@ mod tests {
         let t = sample();
         let c = decode(&encode(&t, 1_763_000_000, 5900, 3)).unwrap();
         assert_eq!(paths(&c.tree), paths(&t));
-        assert_eq!((c.scanned_at, c.took_ms, c.errors), (1_763_000_000, 5900, 3));
+        assert_eq!(
+            (c.scanned_at, c.took_ms, c.errors),
+            (1_763_000_000, 5900, 3)
+        );
         assert_eq!(c.tree.node(Tree::ROOT).files, 3);
         assert_eq!(&*c.tree.types[0].ext, "mp4");
     }
@@ -418,19 +491,33 @@ mod tests {
         let data = base.join("data");
         fs::create_dir_all(data.join("sub/deep")).unwrap();
         fs::write(data.join("sub/deep/f.bin"), vec![1u8; 5000]).unwrap();
-        let tree = Tree::from_raw(scan(&data, &ScanOptions::default(), &Progress::default()).unwrap());
+        let tree =
+            Tree::from_raw(scan(&data, &ScanOptions::default(), &Progress::default()).unwrap());
 
         let cache = DiskCache::new(base.join("cache"), 1 << 20, Duration::from_secs(3600));
         cache.save(&tree, 42, 1500, 0).unwrap();
         let file = cache.file_for(&data);
-        assert_eq!(fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600, "только владельцу");
+        assert_eq!(
+            fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+            0o600,
+            "только владельцу"
+        );
 
-        let got = cache.load_nearest(&data.join("sub/deep")).expect("берётся дерево папки выше");
+        let got = cache
+            .load_nearest(&data.join("sub/deep"))
+            .expect("берётся дерево папки выше");
         assert_eq!(got.scanned_at, 42);
         assert!(got.tree.find(&data.join("sub/deep/f.bin")).is_some());
-        assert!(cache.load(&data.join("sub")).is_none(), "для подпапки отдельной записи нет");
+        assert!(
+            cache.load(&data.join("sub")).is_none(),
+            "для подпапки отдельной записи нет"
+        );
 
-        assert_eq!(read_root(&file), Some(data.clone()), "путь читается без распаковки");
+        assert_eq!(
+            read_root(&file),
+            Some(data.clone()),
+            "путь читается без распаковки"
+        );
 
         // Испорченная запись удаляется и не мешает.
         fs::write(&file, b"CONCHYT\x02broken").unwrap();
@@ -439,12 +526,19 @@ mod tests {
 
         // Лимит: при переполнении уходит самая давняя запись.
         let tiny = DiskCache::new(base.join("tiny"), 1, Duration::from_secs(3600));
-        let other = Tree::from_raw(RawNode { name: data.join("sub").display().to_string().into(), is_dir: true, ..Default::default() });
+        let other = Tree::from_raw(RawNode {
+            name: data.join("sub").display().to_string().into(),
+            is_dir: true,
+            ..Default::default()
+        });
         tiny.save(&tree, 1, 1, 0).unwrap();
         std::thread::sleep(std::time::Duration::from_millis(20));
         tiny.save(&other, 2, 1, 0).unwrap();
         assert!(tiny.load(&data).is_none(), "старую вытеснили");
-        assert!(tiny.load(&data.join("sub")).is_some(), "только что записанную оставили");
+        assert!(
+            tiny.load(&data.join("sub")).is_some(),
+            "только что записанную оставили"
+        );
         fs::remove_dir_all(&base).unwrap();
     }
 
@@ -455,7 +549,9 @@ mod tests {
         let data = base.join("data");
         fs::create_dir_all(data.join("sub")).unwrap();
         fs::create_dir_all(base.join("gone")).unwrap();
-        let mk = |p: &Path| Tree::from_raw(scan(p, &ScanOptions::default(), &Progress::default()).unwrap());
+        let mk = |p: &Path| {
+            Tree::from_raw(scan(p, &ScanOptions::default(), &Progress::default()).unwrap())
+        };
         let dir = base.join("cache");
         let cache = DiskCache::new(dir.clone(), u64::MAX, Duration::from_secs(3600));
 
@@ -464,19 +560,29 @@ mod tests {
         cache.save(&mk(&base.join("gone")), 1, 1, 0).unwrap();
         assert!(cache.file_for(&data.join("sub")).exists());
         cache.save(&mk(&data), 1, 1, 0).unwrap();
-        assert!(!cache.file_for(&data.join("sub")).exists(), "уже внутри дерева data");
-        assert!(cache.file_for(&base.join("gone")).exists(), "не вложена — остаётся");
+        assert!(
+            !cache.file_for(&data.join("sub")).exists(),
+            "уже внутри дерева data"
+        );
+        assert!(
+            cache.file_for(&base.join("gone")).exists(),
+            "не вложена — остаётся"
+        );
 
         // Уборка: папку удалили, мусор и старый формат — тоже прочь.
         fs::remove_dir_all(base.join("gone")).unwrap();
         fs::write(dir.join("junk.bin"), b"CONCHYT\x01old").unwrap();
         assert_eq!(cache.cleanup(), 2);
-        assert!(cache.file_for(&data).exists(), "живая и свежая запись остаётся");
+        assert!(
+            cache.file_for(&data).exists(),
+            "живая и свежая запись остаётся"
+        );
 
         // Срок жизни: запись, которую давно не открывали, удаляется.
         let old = DiskCache::new(dir.clone(), u64::MAX, Duration::from_secs(60));
         let f = fs::File::open(cache.file_for(&data)).unwrap();
-        f.set_modified(SystemTime::now() - Duration::from_secs(3600)).unwrap();
+        f.set_modified(SystemTime::now() - Duration::from_secs(3600))
+            .unwrap();
         assert_eq!(old.cleanup(), 1);
 
         DiskCache::clear(&dir).unwrap();

@@ -22,23 +22,38 @@ pub struct Query {
 impl Query {
     pub fn new(q: &str) -> Self {
         let text = q.trim().to_lowercase();
-        Query { glob: text.contains(['*', '?']), text }
+        Query {
+            glob: text.contains(['*', '?']),
+            text,
+        }
     }
 
     pub fn matches(&self, name: &str) -> bool {
         let n = name.to_lowercase();
-        if self.glob { crate::mime::glob_match(&self.text, &n) } else { n.contains(&self.text) }
+        if self.glob {
+            crate::mime::glob_match(&self.text, &n)
+        } else {
+            n.contains(&self.text)
+        }
     }
 }
 
 /// Ищет в `root`. `on_batch` получает новые находки не чаще раза в 100 мс;
 /// `cancel` прерывает поиск. Возвращает, упёрлись ли в [`LIMIT`].
-pub fn find(root: &Path, query: &str, hidden: bool, cancel: &AtomicBool, mut on_batch: impl FnMut(Vec<PathBuf>)) -> bool {
+pub fn find(
+    root: &Path,
+    query: &str,
+    hidden: bool,
+    cancel: &AtomicBool,
+    mut on_batch: impl FnMut(Vec<PathBuf>),
+) -> bool {
     let q = Query::new(query);
     if q.text.is_empty() {
         return false;
     }
-    let Ok(dev) = fs::metadata(root).map(|m| m.dev()) else { return false };
+    let Ok(dev) = fs::metadata(root).map(|m| m.dev()) else {
+        return false;
+    };
     let mut stack = vec![root.to_path_buf()];
     let mut batch = Vec::new();
     let mut sent = Instant::now();
@@ -64,10 +79,11 @@ pub fn find(root: &Path, query: &str, hidden: bool, cancel: &AtomicBool, mut on_
                     return true;
                 }
             }
-            if let Ok(m) = e.metadata() {
-                if m.is_dir() && m.dev() == dev {
-                    subdirs.push(path);
-                }
+            if let Ok(m) = e.metadata()
+                && m.is_dir()
+                && m.dev() == dev
+            {
+                subdirs.push(path);
             }
         }
         // Ближние папки раньше дальних: сортируем, чтобы порядок был предсказуемым.
@@ -99,13 +115,22 @@ mod tests {
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(d.join("a/b")).unwrap();
         fs::create_dir_all(d.join(".hidden")).unwrap();
-        for f in ["Отчёт 2024.pdf", "a/отчёт.txt", "a/b/report.md", ".hidden/отчёт.bak", "a/b/other.txt"] {
+        for f in [
+            "Отчёт 2024.pdf",
+            "a/отчёт.txt",
+            "a/b/report.md",
+            ".hidden/отчёт.bak",
+            "a/b/other.txt",
+        ] {
             fs::write(d.join(f), "").unwrap();
         }
         let run = |q: &str, hidden: bool| {
             let mut all = Vec::new();
             find(&d, q, hidden, &AtomicBool::new(false), |b| all.extend(b));
-            let mut names: Vec<String> = all.iter().map(|p| p.strip_prefix(&d).unwrap().display().to_string()).collect();
+            let mut names: Vec<String> = all
+                .iter()
+                .map(|p| p.strip_prefix(&d).unwrap().display().to_string())
+                .collect();
             names.sort();
             names
         };

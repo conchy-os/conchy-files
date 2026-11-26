@@ -6,7 +6,10 @@ use std::sync::Arc;
 
 use conchy_files::apps::{self, App, Associations};
 use conchy_files::{icons, mime};
-use gpui::{AnyElement, ClickEvent, Context, KeyDownEvent, MouseButton, MouseDownEvent, div, img, prelude::*, px, rgb};
+use gpui::{
+    AnyElement, ClickEvent, Context, KeyDownEvent, MouseButton, MouseDownEvent, div, img,
+    prelude::*, px, rgb,
+};
 
 use super::dialogs::Dialog;
 use super::field::TextField;
@@ -20,7 +23,10 @@ pub(super) struct AppsIndex {
 
 impl AppsIndex {
     pub fn load() -> Self {
-        AppsIndex { all: apps::all_apps(), assoc: apps::associations() }
+        AppsIndex {
+            all: apps::all_apps(),
+            assoc: apps::associations(),
+        }
     }
 
     pub fn for_mime(&self, mime: &str) -> Vec<App> {
@@ -43,7 +49,9 @@ impl OpenWith {
     /// Видимые программы с учётом фильтра: сначала рекомендуемые, потом остальные.
     fn visible(&self) -> Vec<(&App, bool)> {
         let q = self.filter.text.to_lowercase();
-        let hit = |a: &App| q.is_empty() || a.name.to_lowercase().contains(&q) || a.id.to_lowercase().contains(&q);
+        let hit = |a: &App| {
+            q.is_empty() || a.name.to_lowercase().contains(&q) || a.id.to_lowercase().contains(&q)
+        };
         self.recommended
             .iter()
             .filter(|a| hit(a))
@@ -114,9 +122,13 @@ impl FilesWindow {
 
     /// Программы для пункта меню: подходящие ко всем выделенным файлам (без умолчания — оно в «Открыть»).
     pub(super) fn menu_apps_for(&self, files: &[PathBuf]) -> Vec<App> {
-        let Some(idx) = &self.apps else { return Vec::new() };
+        let Some(idx) = &self.apps else {
+            return Vec::new();
+        };
         let mimes: Vec<String> = files.iter().map(|f| self.mime_of(f)).collect();
-        let Some(first) = mimes.first() else { return Vec::new() };
+        let Some(first) = mimes.first() else {
+            return Vec::new();
+        };
         if mimes.iter().any(|m| m != first) {
             return Vec::new();
         }
@@ -130,7 +142,12 @@ impl FilesWindow {
         let Some(first) = files.first() else { return };
         let mime = self.mime_of(first);
         let recommended = idx.for_mime(&mime);
-        let others = idx.all.iter().filter(|a| !recommended.iter().any(|r| r.id == a.id)).cloned().collect();
+        let others = idx
+            .all
+            .iter()
+            .filter(|a| !recommended.iter().any(|r| r.id == a.id))
+            .cloned()
+            .collect();
         self.dialog = Some(Dialog::OpenWith(OpenWith {
             kind: mime::db().describe(&mime),
             mime,
@@ -146,7 +163,9 @@ impl FilesWindow {
 
     /// Клавиши диалога: стрелки выбирают, остальное — в фильтр.
     pub(super) fn open_with_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
-        let Some(Dialog::OpenWith(ow)) = &mut self.dialog else { return };
+        let Some(Dialog::OpenWith(ow)) = &mut self.dialog else {
+            return;
+        };
         let n = ow.visible().len();
         match ev.keystroke.key.as_str() {
             "down" if n > 0 => ow.selected = (ow.selected + 1).min(n - 1),
@@ -162,15 +181,22 @@ impl FilesWindow {
 
     /// «Открыть»: запустить выбранную программу и при желании сделать её умолчанием.
     pub(super) fn open_with_confirm(&mut self, ow: OpenWith, cx: &mut Context<Self>) {
-        let Some(app) = ow.visible().get(ow.selected).map(|(a, _)| (*a).clone()) else { return };
+        let Some(app) = ow.visible().get(ow.selected).map(|(a, _)| (*a).clone()) else {
+            return;
+        };
         if ow.make_default {
             let (mime, id) = (ow.mime.clone(), app.id.clone());
-            let job = cx.background_executor().spawn(async move { apps::set_default(&mime, &id).map(|_| AppsIndex::load()) });
+            let job = cx
+                .background_executor()
+                .spawn(async move { apps::set_default(&mime, &id).map(|_| AppsIndex::load()) });
             cx.spawn(async move |this, cx| {
                 let res = job.await;
                 let _ = this.update(cx, |this, cx| match res {
                     Ok(idx) => this.apps = Some(Arc::new(idx)),
-                    Err(e) => this.notice(format!("Не удалось сохранить программу по умолчанию: {e}"), cx),
+                    Err(e) => this.notice(
+                        format!("Не удалось сохранить программу по умолчанию: {e}"),
+                        cx,
+                    ),
                 });
             })
             .detach();
@@ -184,13 +210,33 @@ impl FilesWindow {
             many => format!("Открыть {} файлов", many.len()),
         };
         let visible = ow.visible();
-        let mut list = div().id("ow-list").flex().flex_col().max_h(px(300.)).overflow_y_scroll().rounded_md().bg(rgb(BG)).p_1();
+        let mut list = div()
+            .id("ow-list")
+            .flex()
+            .flex_col()
+            .max_h(px(300.))
+            .overflow_y_scroll()
+            .rounded_md()
+            .bg(rgb(BG))
+            .p_1();
         let mut last_section: Option<bool> = None;
         for (i, (app, rec)) in visible.iter().enumerate() {
             if last_section != Some(*rec) {
                 last_section = Some(*rec);
-                let label = if *rec { "Рекомендуемые" } else { "Другие программы" };
-                list = list.child(div().px_2().pt_2().pb_1().text_size(px(11.)).text_color(rgb(DIM)).child(label));
+                let label = if *rec {
+                    "Рекомендуемые"
+                } else {
+                    "Другие программы"
+                };
+                list = list.child(
+                    div()
+                        .px_2()
+                        .pt_2()
+                        .pb_1()
+                        .text_size(px(11.))
+                        .text_color(rgb(DIM))
+                        .child(label),
+                );
             }
             let selected = i == ow.selected;
             list = list.child(
@@ -211,16 +257,24 @@ impl FilesWindow {
                             if let Some(Dialog::OpenWith(ow)) = &mut this.dialog {
                                 ow.selected = i;
                             }
-                            if ev.click_count >= 2 {
-                                if let Some(Dialog::OpenWith(ow)) = this.dialog.take() {
-                                    this.open_with_confirm(ow, cx);
-                                }
+                            if ev.click_count >= 2
+                                && let Some(Dialog::OpenWith(ow)) = this.dialog.take()
+                            {
+                                this.open_with_confirm(ow, cx);
                             }
                             cx.notify();
                         }),
                     )
                     .children(app_icon(app, 24).map(|p| img(p).size(px(24.)).flex_shrink_0()))
-                    .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(app.name.clone())),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .whitespace_nowrap()
+                            .child(app.name.clone()),
+                    ),
             );
         }
         if visible.is_empty() {
@@ -231,9 +285,25 @@ impl FilesWindow {
             .flex()
             .flex_col()
             .gap_3()
-            .child(div().text_sm().font_weight(gpui::FontWeight::BOLD).child(title))
-            .child(div().text_color(rgb(DIM)).child(format!("{} ({})", ow.kind, ow.mime)))
-            .child(div().flex().flex_col().gap_1().child(div().text_color(rgb(DIM)).child("Найти программу:")).child(ow.filter.render()))
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .child(title),
+            )
+            .child(
+                div()
+                    .text_color(rgb(DIM))
+                    .child(format!("{} ({})", ow.kind, ow.mime)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(div().text_color(rgb(DIM)).child("Найти программу:"))
+                    .child(ow.filter.render()),
+            )
             .child(list)
             .child(
                 div()
@@ -257,9 +327,15 @@ impl FilesWindow {
                             .rounded_sm()
                             .border_1()
                             .border_color(rgb(if make_default { ACCENT } else { DIM }))
-                            .when(make_default, |d| d.bg(rgb(ACCENT)).text_color(rgb(BG)).child("✓")),
+                            .when(make_default, |d| {
+                                d.bg(rgb(ACCENT)).text_color(rgb(BG)).child("✓")
+                            }),
                     )
-                    .child(div().text_color(rgb(TEXT)).child(format!("Всегда открывать «{}» этой программой", ow.kind))),
+                    .child(
+                        div()
+                            .text_color(rgb(TEXT))
+                            .child(format!("Всегда открывать «{}» этой программой", ow.kind)),
+                    ),
             )
             .into_any_element()
     }

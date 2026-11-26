@@ -32,7 +32,12 @@ pub struct Summary {
 /// Обходит поддерево `root` один раз и собирает сводку.
 pub fn summarize(tree: &Tree, root: NodeId, top: usize) -> Summary {
     let r = tree.node(root);
-    let mut s = Summary { size: r.size, alloc: r.alloc, files: r.files, ..Default::default() };
+    let mut s = Summary {
+        size: r.size,
+        alloc: r.alloc,
+        files: r.files,
+        ..Default::default()
+    };
     let mut types: HashMap<u16, (u64, u64)> = HashMap::new();
     let mut heap: BinaryHeap<Reverse<(u64, NodeId)>> = BinaryHeap::new();
     let mut stack = vec![root];
@@ -57,8 +62,12 @@ pub fn summarize(tree: &Tree, root: NodeId, top: usize) -> Summary {
             }
         }
     }
-    s.types = types.into_iter().map(|(kind, (size, files))| TypeShare { kind, size, files }).collect();
-    s.types.sort_by(|a, b| b.size.cmp(&a.size).then(a.kind.cmp(&b.kind)));
+    s.types = types
+        .into_iter()
+        .map(|(kind, (size, files))| TypeShare { kind, size, files })
+        .collect();
+    s.types
+        .sort_by(|a, b| b.size.cmp(&a.size).then(a.kind.cmp(&b.kind)));
     let mut largest: Vec<(u64, NodeId)> = heap.into_iter().map(|Reverse(x)| x).collect();
     largest.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
     s.largest = largest.into_iter().map(|(_, id)| id).collect();
@@ -72,10 +81,18 @@ pub fn rescan(touched: &[PathBuf]) -> Vec<(PathBuf, Option<RawNode>)> {
         .iter()
         .filter(|p| !touched.iter().any(|q| q != *p && p.starts_with(q)))
         .map(|p| {
-            let raw = scan(p, &ScanOptions::default(), &Progress::default()).ok().map(|mut r| {
-                r.name = p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned()).into();
-                r
-            });
+            let raw = scan(p, &ScanOptions::default(), &Progress::default())
+                .ok()
+                .map(|mut r| {
+                    r.name = p
+                        .file_name()
+                        .map_or_else(
+                            || p.display().to_string(),
+                            |n| n.to_string_lossy().into_owned(),
+                        )
+                        .into();
+                    r
+                });
             (p.clone(), raw)
         })
         .collect()
@@ -113,7 +130,12 @@ mod tests {
     use std::fs;
 
     fn file(name: &str, size: u64) -> RawNode {
-        RawNode { name: name.into(), size, alloc: size, ..Default::default() }
+        RawNode {
+            name: name.into(),
+            size,
+            alloc: size,
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -126,7 +148,16 @@ mod tests {
                 RawNode {
                     name: "d".into(),
                     is_dir: true,
-                    children: vec![file("b.mp4", 300), file("c.txt", 50), RawNode { name: "e".into(), is_dir: true, children: vec![file("f.txt", 10)], ..Default::default() }],
+                    children: vec![
+                        file("b.mp4", 300),
+                        file("c.txt", 50),
+                        RawNode {
+                            name: "e".into(),
+                            is_dir: true,
+                            children: vec![file("f.txt", 10)],
+                            ..Default::default()
+                        },
+                    ],
                     ..Default::default()
                 },
             ],
@@ -151,13 +182,19 @@ mod tests {
         fs::create_dir_all(d.join("a")).unwrap();
         fs::write(d.join("a/x.bin"), vec![0u8; 1000]).unwrap();
         fs::write(d.join("y.bin"), vec![0u8; 10]).unwrap();
-        let mut t = Tree::from_raw(scan(&d, &ScanOptions::default(), &Progress::default()).unwrap());
+        let mut t =
+            Tree::from_raw(scan(&d, &ScanOptions::default(), &Progress::default()).unwrap());
         assert_eq!(t.node(Tree::ROOT).size, 1010);
 
         // Перенесли x.bin из a в корень, удалили y.bin.
         fs::rename(d.join("a/x.bin"), d.join("x.bin")).unwrap();
         fs::remove_file(d.join("y.bin")).unwrap();
-        let touched = vec![d.join("a/x.bin"), d.join("x.bin"), d.join("y.bin"), PathBuf::from("/elsewhere")];
+        let touched = vec![
+            d.join("a/x.bin"),
+            d.join("x.bin"),
+            d.join("y.bin"),
+            PathBuf::from("/elsewhere"),
+        ];
         assert!(patch(&mut t, rescan(&touched)));
         assert!(t.find(&d.join("a/x.bin")).is_none());
         assert!(t.find(&d.join("y.bin")).is_none());

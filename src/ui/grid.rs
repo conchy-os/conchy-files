@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 
 use conchy_files::{icons, mime, thumbs};
 use gpui::{
-    AnyElement, Context, MouseButton, MouseDownEvent, ObjectFit, Window, div, hsla, img, prelude::*, px, rgb,
-    uniform_list,
+    AnyElement, Context, MouseButton, MouseDownEvent, ObjectFit, Window, div, hsla, img,
+    prelude::*, px, rgb, uniform_list,
 };
 
 use super::dnd::{DragPreview, DraggedFiles, drop_target};
@@ -80,13 +80,20 @@ impl FilesWindow {
             return;
         }
         self.thumbs.running = true;
-        let batch: Vec<PathBuf> = self.thumbs.queue.drain(..self.thumbs.queue.len().min(24)).collect();
+        let batch: Vec<PathBuf> = self
+            .thumbs
+            .queue
+            .drain(..self.thumbs.queue.len().min(24))
+            .collect();
         let job = cx.background_executor().spawn(async move {
             batch
                 .into_iter()
                 .map(|p| {
-                    let t = thumbs::lookup(&p, thumbs::Size::Normal)
-                        .or_else(|| (!thumbs::failed_before(&p)).then(|| thumbs::generate(&p, thumbs::Size::Normal).ok()).flatten());
+                    let t = thumbs::lookup(&p, thumbs::Size::Normal).or_else(|| {
+                        (!thumbs::failed_before(&p))
+                            .then(|| thumbs::generate(&p, thumbs::Size::Normal).ok())
+                            .flatten()
+                    });
                     (p, t)
                 })
                 .collect::<Vec<_>>()
@@ -141,20 +148,42 @@ impl FilesWindow {
         let icons_view = self.view_mode == ViewMode::Icons;
         let (path, mime_type, is_dir, broken, hidden, in_trash, name) = {
             let e = &self.rows[ix].entry;
-            (e.path.clone(), e.mime.clone(), e.is_dir, e.broken, e.is_hidden(), e.trash.is_some(), e.name.clone())
+            (
+                e.path.clone(),
+                e.mime.clone(),
+                e.is_dir,
+                e.broken,
+                e.is_hidden(),
+                e.trash.is_some(),
+                e.name.clone(),
+            )
         };
         let selected = self.selected.contains(&path);
-        let cut = self.clipboard.as_ref().is_some_and(|c| c.mode == conchy_files::ops::Mode::Move && c.paths.contains(&path));
+        let cut = self
+            .clipboard
+            .as_ref()
+            .is_some_and(|c| c.mode == conchy_files::ops::Mode::Move && c.paths.contains(&path));
         let picture: AnyElement = if icons_view {
             let size = (64.0 * self.config.font_size / 13.0).round();
             match self.thumb(&path, &mime_type) {
-                Some(t) => img(t).w(px(size)).h(px(size)).object_fit(ObjectFit::Contain).into_any_element(),
+                Some(t) => img(t)
+                    .w(px(size))
+                    .h(px(size))
+                    .object_fit(ObjectFit::Contain)
+                    .into_any_element(),
                 None => {
                     let names: Vec<String> = match &self.rows[ix].icon {
-                        Some(p) => vec![p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()],
+                        Some(p) => vec![
+                            p.file_stem()
+                                .map(|s| s.to_string_lossy().into_owned())
+                                .unwrap_or_default(),
+                        ],
                         None => mime::db().icon_names(&mime_type),
                     };
-                    match icons::icons().lookup(&names, size as u32).or_else(|| self.rows[ix].icon.clone()) {
+                    match icons::icons()
+                        .lookup(&names, size as u32)
+                        .or_else(|| self.rows[ix].icon.clone())
+                    {
                         Some(p) => img(p).size(px(size)).into_any_element(),
                         None => div().size(px(size)).into_any_element(),
                     }
@@ -162,11 +191,18 @@ impl FilesWindow {
             }
         } else {
             match &self.rows[ix].icon {
-                Some(p) => img(p.clone()).size(px(16.)).flex_shrink_0().into_any_element(),
+                Some(p) => img(p.clone())
+                    .size(px(16.))
+                    .flex_shrink_0()
+                    .into_any_element(),
                 None => div().size(px(16.)).into_any_element(),
             }
         };
-        let dragged = if selected { self.target_paths() } else { vec![path.clone()] };
+        let dragged = if selected {
+            self.target_paths()
+        } else {
+            vec![path.clone()]
+        };
         let drop_dir = (is_dir && !in_trash).then(|| path.clone());
         let label = div()
             .overflow_hidden()
@@ -182,12 +218,23 @@ impl FilesWindow {
             .p_1()
             .flex_shrink_0()
             .rounded_md()
-            .when(icons_view, |d| d.flex().flex_col().items_center().justify_start().gap_1().pt_2())
+            .when(icons_view, |d| {
+                d.flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_start()
+                    .gap_1()
+                    .pt_2()
+            })
             .when(!icons_view, |d| d.flex().items_center().gap_2().px_2())
             .when(selected, |d| d.bg(rgb(SEL_BG)))
             .when(!selected, |d| d.hover(|s| s.bg(hsla(0.0, 0.0, 1.0, 0.04))))
             .when(cut || hidden, |d| d.opacity(0.5))
-            .when(!in_trash, |d| d.on_drag(DraggedFiles { paths: dragged }, |d, _, _, cx| cx.new(|_| DragPreview::new(d))))
+            .when(!in_trash, |d| {
+                d.on_drag(DraggedFiles { paths: dragged }, |d, _, _, cx| {
+                    cx.new(|_| DragPreview::new(d))
+                })
+            })
             .when_some(drop_dir, |d, dir| drop_target(d, Target::Dir(dir), cx))
             .on_mouse_down(
                 MouseButton::Left,

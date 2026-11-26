@@ -113,21 +113,31 @@ pub enum Record {
     Copied(Vec<PathBuf>),
     /// Пары (откуда, куда); отмена переносит обратно.
     Moved(Vec<(PathBuf, PathBuf)>),
-    Renamed { from: PathBuf, to: PathBuf },
+    Renamed {
+        from: PathBuf,
+        to: PathBuf,
+    },
     Trashed(Vec<TrashedItem>),
     /// Новая папка или пустой файл.
     Created(PathBuf),
     /// Возвращены из корзины (так отменяется удаление в корзину); отмена — снова в корзину.
     Restored(Vec<PathBuf>),
     /// Созданное удалено (так отменяется создание); отмена — создать заново.
-    Removed { path: PathBuf, is_dir: bool },
+    Removed {
+        path: PathBuf,
+        is_dir: bool,
+    },
 }
 
 impl Record {
     /// Подпись для пункта «Отменить …».
     pub fn describe(&self) -> String {
         fn count(n: usize) -> String {
-            if n == 1 { String::new() } else { format!(" ({n})") }
+            if n == 1 {
+                String::new()
+            } else {
+                format!(" ({n})")
+            }
         }
         match self {
             Record::Copied(v) => format!("копирование{}", count(v.len())),
@@ -201,7 +211,10 @@ pub fn transfer(
             continue;
         };
         if dest_dir.starts_with(src) {
-            t.out.error(src, "нельзя скопировать или переместить папку внутрь самой себя");
+            t.out.error(
+                src,
+                "нельзя скопировать или переместить папку внутрь самой себя",
+            );
             continue;
         }
         let mut dst = dest_dir.join(name);
@@ -292,7 +305,10 @@ impl<'a> Transfer<'a> {
                 }
                 Resolution::Replace => {
                     if src.starts_with(&dst) {
-                        return self.out.error(src, "нельзя заменить папку, внутри которой лежит сам источник");
+                        return self.out.error(
+                            src,
+                            "нельзя заменить папку, внутри которой лежит сам источник",
+                        );
                     }
                     if let Err(e) = remove_all(&dst) {
                         return self.out.error(&dst, e);
@@ -319,10 +335,16 @@ impl<'a> Transfer<'a> {
                     // Другой раздел: копируем, и только если всё скопировалось, удаляем источник.
                     let errors_before = self.out.errors.len();
                     let copied = self.copy_tree(src, &dst, &smeta);
-                    if copied && self.out.errors.len() == errors_before && !self.progress.is_cancelled() {
+                    if copied
+                        && self.out.errors.len() == errors_before
+                        && !self.progress.is_cancelled()
+                    {
                         match remove_all(src) {
                             Ok(()) => self.moved.push((src.to_path_buf(), dst)),
-                            Err(e) => self.out.error(src, format!("скопировано, но не удалось удалить источник: {e}")),
+                            Err(e) => self.out.error(
+                                src,
+                                format!("скопировано, но не удалось удалить источник: {e}"),
+                            ),
                         }
                     }
                 }
@@ -332,7 +354,11 @@ impl<'a> Transfer<'a> {
     }
 
     fn resolve(&mut self, c: &Conflict) -> Resolution {
-        let remembered = if c.can_merge() { self.remembered_dir } else { self.remembered_file };
+        let remembered = if c.can_merge() {
+            self.remembered_dir
+        } else {
+            self.remembered_file
+        };
         if let Some(r) = remembered {
             return r;
         }
@@ -424,14 +450,19 @@ impl<'a> Transfer<'a> {
         } else if ft.is_file() {
             self.copy_file(src, dst, meta)
         } else {
-            Err(io::Error::new(io::ErrorKind::Unsupported, "особые файлы (сокеты, устройства, FIFO) не копируются"))
+            Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "особые файлы (сокеты, устройства, FIFO) не копируются",
+            ))
         };
         match res {
             Ok(()) => {
                 self.progress.item_done();
                 true
             }
-            Err(e) if e.kind() == io::ErrorKind::Interrupted && self.progress.is_cancelled() => false,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted && self.progress.is_cancelled() => {
+                false
+            }
             Err(e) => {
                 self.out.error(src, e);
                 false
@@ -453,7 +484,9 @@ impl<'a> Transfer<'a> {
                     break;
                 }
                 to.write_all(&buf[..n])?;
-                self.progress.done_bytes.fetch_add(n as u64, Ordering::Relaxed);
+                self.progress
+                    .done_bytes
+                    .fetch_add(n as u64, Ordering::Relaxed);
             }
             Ok(())
         })();
@@ -472,16 +505,18 @@ impl<'a> Transfer<'a> {
 /// Права и время изменения, как у `cp -p` (владельца не трогаем).
 fn copy_attrs(dst: &Path, meta: &fs::Metadata) {
     let _ = fs::set_permissions(dst, meta.permissions());
-    if let Ok(mtime) = meta.modified() {
-        if let Ok(f) = File::open(dst) {
-            let _ = f.set_modified(mtime);
-        }
+    if let Ok(mtime) = meta.modified()
+        && let Ok(f) = File::open(dst)
+    {
+        let _ = f.set_modified(mtime);
     }
 }
 
 /// Объём и число элементов для прогресса (без перехода по симлинкам).
 fn measure(path: &Path) -> (u64, u64) {
-    let Ok(meta) = fs::symlink_metadata(path) else { return (0, 0) };
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return (0, 0);
+    };
     if !meta.is_dir() {
         return (if meta.is_file() { meta.len() } else { 0 }, 1);
     }
@@ -499,7 +534,11 @@ fn measure(path: &Path) -> (u64, u64) {
 
 fn remove_all(path: &Path) -> io::Result<()> {
     let meta = fs::symlink_metadata(path)?;
-    if meta.is_dir() { fs::remove_dir_all(path) } else { fs::remove_file(path) }
+    if meta.is_dir() {
+        fs::remove_dir_all(path)
+    } else {
+        fs::remove_file(path)
+    }
 }
 
 /// Проверка имени файла, которое ввёл пользователь.
@@ -545,7 +584,10 @@ pub fn rename(path: &Path, new_name: &str) -> Outcome {
         Ok(()) => {
             out.touch(path);
             out.touch(&to);
-            out.record = Some(Record::Renamed { from: path.to_path_buf(), to });
+            out.record = Some(Record::Renamed {
+                from: path.to_path_buf(),
+                to,
+            });
         }
         Err(e) => out.error(path, e),
     }
@@ -571,14 +613,20 @@ pub fn create(parent: &Path, name: &str, is_dir: bool) -> Outcome {
     let res = if is_dir {
         fs::create_dir(&path)
     } else {
-        OpenOptions::new().write(true).create_new(true).open(&path).map(drop)
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .map(drop)
     };
     match res {
         Ok(()) => {
             out.touch(&path);
             out.record = Some(Record::Created(path));
         }
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => out.error(&path, format!("«{name}» уже существует")),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+            out.error(&path, format!("«{name}» уже существует"))
+        }
         Err(e) => out.error(&path, e),
     }
     out
@@ -587,7 +635,9 @@ pub fn create(parent: &Path, name: &str, is_dir: bool) -> Outcome {
 pub fn trash_all(paths: &[PathBuf], progress: &JobProgress) -> Outcome {
     let mut out = Outcome::default();
     let mut items = Vec::new();
-    progress.total_items.store(paths.len() as u64, Ordering::Relaxed);
+    progress
+        .total_items
+        .store(paths.len() as u64, Ordering::Relaxed);
     for p in paths {
         if progress.is_cancelled() {
             out.cancelled = true;
@@ -612,7 +662,9 @@ pub fn trash_all(paths: &[PathBuf], progress: &JobProgress) -> Outcome {
 /// Удаление насовсем, без корзины. Отменить нельзя.
 pub fn delete_all(paths: &[PathBuf], progress: &JobProgress) -> Outcome {
     let mut out = Outcome::default();
-    progress.total_items.store(paths.len() as u64, Ordering::Relaxed);
+    progress
+        .total_items
+        .store(paths.len() as u64, Ordering::Relaxed);
     for p in paths {
         if progress.is_cancelled() {
             out.cancelled = true;
@@ -632,7 +684,9 @@ pub fn delete_all(paths: &[PathBuf], progress: &JobProgress) -> Outcome {
 /// Отменяется как обычное удаление в корзину не будет: запись не создаётся.
 pub fn restore_all(items: &[TrashedItem], progress: &JobProgress) -> Outcome {
     let mut out = Outcome::default();
-    progress.total_items.store(items.len() as u64, Ordering::Relaxed);
+    progress
+        .total_items
+        .store(items.len() as u64, Ordering::Relaxed);
     for item in items {
         if progress.is_cancelled() {
             out.cancelled = true;
@@ -654,7 +708,9 @@ pub fn restore_all(items: &[TrashedItem], progress: &JobProgress) -> Outcome {
 /// Удаляет из корзины насовсем (в том числе «Очистить корзину»).
 pub fn erase_all(items: &[TrashedItem], progress: &JobProgress) -> Outcome {
     let mut out = Outcome::default();
-    progress.total_items.store(items.len() as u64, Ordering::Relaxed);
+    progress
+        .total_items
+        .store(items.len() as u64, Ordering::Relaxed);
     for item in items {
         if progress.is_cancelled() {
             out.cancelled = true;
@@ -684,7 +740,9 @@ pub fn undo(record: &Record, progress: &JobProgress) -> Outcome {
             return create(parent, &display_name(path), *is_dir);
         }
         Record::Moved(pairs) => {
-            progress.total_items.store(pairs.len() as u64, Ordering::Relaxed);
+            progress
+                .total_items
+                .store(pairs.len() as u64, Ordering::Relaxed);
             let mut back = Vec::new();
             for (from, to) in pairs.iter().rev() {
                 progress.set_current(to);
@@ -692,11 +750,11 @@ pub fn undo(record: &Record, progress: &JobProgress) -> Outcome {
                     out.error(from, "на прежнем месте уже что-то есть");
                     continue;
                 }
-                if let Some(parent) = from.parent() {
-                    if let Err(e) = fs::create_dir_all(parent) {
-                        out.error(from, e);
-                        continue;
-                    }
+                if let Some(parent) = from.parent()
+                    && let Err(e) = fs::create_dir_all(parent)
+                {
+                    out.error(from, e);
+                    continue;
                 }
                 // Тот же перенос, что и вперёд: rename, а между разделами — копия + удаление.
                 let mut t = Transfer::new(Mode::Move, progress, &NeverAsk);
@@ -728,14 +786,19 @@ pub fn undo(record: &Record, progress: &JobProgress) -> Outcome {
                     Ok(()) => {
                         out.touch(to);
                         out.touch(from);
-                        out.record = Some(Record::Renamed { from: to.clone(), to: from.clone() });
+                        out.record = Some(Record::Renamed {
+                            from: to.clone(),
+                            to: from.clone(),
+                        });
                     }
                     Err(e) => out.error(to, e),
                 }
             }
         }
         Record::Trashed(items) => {
-            progress.total_items.store(items.len() as u64, Ordering::Relaxed);
+            progress
+                .total_items
+                .store(items.len() as u64, Ordering::Relaxed);
             let mut restored = Vec::new();
             for item in items {
                 progress.set_current(&item.original);
@@ -755,7 +818,9 @@ pub fn undo(record: &Record, progress: &JobProgress) -> Outcome {
         Record::Created(path) => {
             // Пустое удаляем сразу, а если в созданное уже что-то положили — в корзину.
             let empty = match fs::symlink_metadata(path) {
-                Ok(m) if m.is_dir() => fs::read_dir(path).map(|mut d| d.next().is_none()).unwrap_or(false),
+                Ok(m) if m.is_dir() => fs::read_dir(path)
+                    .map(|mut d| d.next().is_none())
+                    .unwrap_or(false),
                 Ok(m) => m.len() == 0,
                 Err(e) => {
                     out.error(path, e);
@@ -767,7 +832,10 @@ pub fn undo(record: &Record, progress: &JobProgress) -> Outcome {
                 match remove_all(path) {
                     Ok(()) => {
                         out.touch(path);
-                        out.record = Some(Record::Removed { path: path.clone(), is_dir });
+                        out.record = Some(Record::Removed {
+                            path: path.clone(),
+                            is_dir,
+                        });
                     }
                     Err(e) => out.error(path, e),
                 }
@@ -789,7 +857,10 @@ pub fn undo(record: &Record, progress: &JobProgress) -> Outcome {
 struct NeverAsk;
 impl Asker for NeverAsk {
     fn ask(&self, _: &Conflict) -> Answer {
-        Answer { resolution: Resolution::Skip, apply_to_all: true }
+        Answer {
+            resolution: Resolution::Skip,
+            apply_to_all: true,
+        }
     }
 }
 
@@ -800,7 +871,9 @@ pub fn split_ext(name: &[u8], is_dir: bool) -> (&[u8], &[u8]) {
     if is_dir {
         return (name, b"");
     }
-    let Some(dot) = name.iter().rposition(|&b| b == b'.') else { return (name, b"") };
+    let Some(dot) = name.iter().rposition(|&b| b == b'.') else {
+        return (name, b"");
+    };
     if dot == 0 || dot + 1 == name.len() {
         return (name, b"");
     }
@@ -864,7 +937,10 @@ pub fn format_mtime(meta: &fs::Metadata) -> String {
 }
 
 pub fn display_name(p: &Path) -> String {
-    p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned())
+    p.file_name().map_or_else(
+        || p.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    )
 }
 
 #[cfg(test)]
@@ -876,7 +952,10 @@ mod tests {
     impl Asker for Fixed {
         fn ask(&self, _: &Conflict) -> Answer {
             self.2.fetch_add(1, Ordering::Relaxed);
-            Answer { resolution: self.0, apply_to_all: self.1 }
+            Answer {
+                resolution: self.0,
+                apply_to_all: self.1,
+            }
         }
     }
     fn asker(r: Resolution, all: bool) -> Fixed {
@@ -899,11 +978,18 @@ mod tests {
     fn names_like_thunar() {
         let s = |n: &str, d| {
             let (a, b) = split_ext(n.as_bytes(), d);
-            (String::from_utf8(a.to_vec()).unwrap(), String::from_utf8(b.to_vec()).unwrap())
+            (
+                String::from_utf8(a.to_vec()).unwrap(),
+                String::from_utf8(b.to_vec()).unwrap(),
+            )
         };
         assert_eq!(s("photo.jpg", false), ("photo".into(), ".jpg".into()));
         assert_eq!(s("a.tar.gz", false), ("a".into(), ".tar.gz".into()));
-        assert_eq!(s("a.b.gz", false), ("a.b".into(), ".gz".into()), "контейнер короче 2 символов");
+        assert_eq!(
+            s("a.b.gz", false),
+            ("a.b".into(), ".gz".into()),
+            "контейнер короче 2 символов"
+        );
         assert_eq!(s(".bashrc", false), (".bashrc".into(), "".into()));
         assert_eq!(s("dir.d", true), ("dir.d".into(), "".into()));
         assert_eq!(s("trailing.", false), ("trailing.".into(), "".into()));
@@ -911,7 +997,10 @@ mod tests {
         let d = tmp("names");
         fs::write(d.join("a.txt"), "").unwrap();
         fs::write(d.join("a (копия 1).txt"), "").unwrap();
-        assert_eq!(next_copy_name(&d, OsStr::new("a.txt"), false), d.join("a (копия 2).txt"));
+        assert_eq!(
+            next_copy_name(&d, OsStr::new("a.txt"), false),
+            d.join("a (копия 2).txt")
+        );
         fs::create_dir(d.join("Новая папка")).unwrap();
         assert_eq!(next_new_name(&d, "Новая папка", true), "Новая папка 1");
         assert_eq!(next_new_name(&d, "Новый файл.txt", false), "Новый файл.txt");
@@ -931,17 +1020,36 @@ mod tests {
         let o = transfer(Mode::Copy, &[d.join("src")], &d.join("dst"), &p, &a);
         assert!(o.errors.is_empty(), "{:?}", o.errors);
         assert_eq!(read(&d.join("dst/src/inner/f.txt")), "data");
-        assert_eq!(fs::read_link(d.join("dst/src/link")).unwrap(), Path::new("inner/f.txt"), "симлинк копируется как симлинк");
+        assert_eq!(
+            fs::read_link(d.join("dst/src/link")).unwrap(),
+            Path::new("inner/f.txt"),
+            "симлинк копируется как симлинк"
+        );
         assert_eq!(o.record, Some(Record::Copied(vec![d.join("dst/src")])));
         assert_eq!(p.fraction(), 1.0);
 
         // Копия в ту же папку — без вопросов, с новым именем.
-        let o = transfer(Mode::Copy, &[d.join("src/inner/f.txt")], &d.join("src/inner"), &JobProgress::default(), &a);
+        let o = transfer(
+            Mode::Copy,
+            &[d.join("src/inner/f.txt")],
+            &d.join("src/inner"),
+            &JobProgress::default(),
+            &a,
+        );
         assert_eq!(a.2.load(Ordering::Relaxed), 0);
-        assert_eq!(o.record, Some(Record::Copied(vec![d.join("src/inner/f (копия 1).txt")])));
+        assert_eq!(
+            o.record,
+            Some(Record::Copied(vec![d.join("src/inner/f (копия 1).txt")]))
+        );
 
         // Папку в саму себя нельзя.
-        let o = transfer(Mode::Copy, &[d.join("src")], &d.join("src/inner"), &JobProgress::default(), &a);
+        let o = transfer(
+            Mode::Copy,
+            &[d.join("src")],
+            &d.join("src/inner"),
+            &JobProgress::default(),
+            &a,
+        );
         assert_eq!(o.errors.len(), 1);
         fs::remove_dir_all(&d).unwrap();
     }
@@ -960,28 +1068,62 @@ mod tests {
         struct Merge;
         impl Asker for Merge {
             fn ask(&self, c: &Conflict) -> Answer {
-                let resolution = if c.can_merge() { Resolution::Merge } else { Resolution::Replace };
-                Answer { resolution, apply_to_all: true }
+                let resolution = if c.can_merge() {
+                    Resolution::Merge
+                } else {
+                    Resolution::Replace
+                };
+                Answer {
+                    resolution,
+                    apply_to_all: true,
+                }
             }
         }
-        let o = transfer(Mode::Copy, &[d.join("a")], &d.join("b"), &JobProgress::default(), &Merge);
+        let o = transfer(
+            Mode::Copy,
+            &[d.join("a")],
+            &d.join("b"),
+            &JobProgress::default(),
+            &Merge,
+        );
         assert!(o.errors.is_empty(), "{:?}", o.errors);
         assert_eq!(read(&d.join("b/a/x.txt")), "new-x");
-        assert_eq!(read(&d.join("b/a/keep.txt")), "keep", "объединение не трогает лишнее");
+        assert_eq!(
+            read(&d.join("b/a/keep.txt")),
+            "keep",
+            "объединение не трогает лишнее"
+        );
         assert_eq!(read(&d.join("b/a/sub/y.txt")), "new-y");
         // В отмену попадают только реально созданные файлы, а не существовавшие папки.
-        let Some(Record::Copied(mut v)) = o.record else { panic!() };
+        let Some(Record::Copied(mut v)) = o.record else {
+            panic!()
+        };
         v.sort();
         assert_eq!(v, vec![d.join("b/a/sub/y.txt"), d.join("b/a/x.txt")]);
 
         fs::write(d.join("a/x.txt"), "newer").unwrap();
         let skip = asker(Resolution::Skip, false);
-        transfer(Mode::Copy, &[d.join("a/x.txt")], &d.join("b/a"), &JobProgress::default(), &skip);
+        transfer(
+            Mode::Copy,
+            &[d.join("a/x.txt")],
+            &d.join("b/a"),
+            &JobProgress::default(),
+            &skip,
+        );
         assert_eq!(read(&d.join("b/a/x.txt")), "new-x");
 
         let ren = asker(Resolution::Rename, false);
-        let o = transfer(Mode::Copy, &[d.join("a/x.txt")], &d.join("b/a"), &JobProgress::default(), &ren);
-        assert_eq!(o.record, Some(Record::Copied(vec![d.join("b/a/x (копия 1).txt")])));
+        let o = transfer(
+            Mode::Copy,
+            &[d.join("a/x.txt")],
+            &d.join("b/a"),
+            &JobProgress::default(),
+            &ren,
+        );
+        assert_eq!(
+            o.record,
+            Some(Record::Copied(vec![d.join("b/a/x (копия 1).txt")]))
+        );
         fs::remove_dir_all(&d).unwrap();
     }
 
@@ -995,7 +1137,13 @@ mod tests {
 
         let a = asker(Resolution::Cancel, false);
         let srcs = [d.join("from/dir"), d.join("from/g")];
-        let o = transfer(Mode::Move, &srcs, &d.join("to"), &JobProgress::default(), &a);
+        let o = transfer(
+            Mode::Move,
+            &srcs,
+            &d.join("to"),
+            &JobProgress::default(),
+            &a,
+        );
         assert!(o.errors.is_empty());
         assert!(!d.join("from/g").exists());
         assert_eq!(read(&d.join("to/dir/f")), "1");
@@ -1008,7 +1156,13 @@ mod tests {
         assert!(!d.join("to/g").exists());
 
         // Перенос в ту же папку — ничего не происходит.
-        let o = transfer(Mode::Move, &[d.join("from/g")], &d.join("from"), &JobProgress::default(), &a);
+        let o = transfer(
+            Mode::Move,
+            &[d.join("from/g")],
+            &d.join("from"),
+            &JobProgress::default(),
+            &a,
+        );
         assert!(o.record.is_none() && o.errors.is_empty());
         fs::remove_dir_all(&d).unwrap();
     }
@@ -1019,7 +1173,11 @@ mod tests {
         fs::write(d.join("a.txt"), "x").unwrap();
         fs::write(d.join("taken"), "").unwrap();
 
-        assert_eq!(rename(&d.join("a.txt"), "taken").errors.len(), 1, "чужое имя не затираем");
+        assert_eq!(
+            rename(&d.join("a.txt"), "taken").errors.len(),
+            1,
+            "чужое имя не затираем"
+        );
         assert_eq!(rename(&d.join("a.txt"), "a/b").errors.len(), 1);
         let o = rename(&d.join("a.txt"), "b.txt");
         assert!(d.join("b.txt").exists());
@@ -1039,7 +1197,13 @@ mod tests {
         assert_eq!(read(&d.join("a.txt")), "x");
 
         // Отмена копирования убирает копию в корзину, оригинал остаётся.
-        let o = transfer(Mode::Copy, &[d.join("a.txt")], &d, &JobProgress::default(), &asker(Resolution::Cancel, false));
+        let o = transfer(
+            Mode::Copy,
+            &[d.join("a.txt")],
+            &d,
+            &JobProgress::default(),
+            &asker(Resolution::Cancel, false),
+        );
         assert!(d.join("a (копия 1).txt").exists());
         undo(o.record.as_ref().unwrap(), &JobProgress::default());
         assert!(!d.join("a (копия 1).txt").exists() && d.join("a.txt").exists());
@@ -1050,13 +1214,19 @@ mod tests {
         let u = undo(o.record.as_ref().unwrap(), &p);
         assert!(d.join("a.txt").exists());
         let r = undo(u.record.as_ref().unwrap(), &p);
-        assert!(d.join("c.txt").exists() && !d.join("a.txt").exists(), "повтор переименования");
+        assert!(
+            d.join("c.txt").exists() && !d.join("a.txt").exists(),
+            "повтор переименования"
+        );
         undo(r.record.as_ref().unwrap(), &p);
         assert!(d.join("a.txt").exists(), "и снова отмена");
 
         let o = create(&d, "Папка", true);
         let u = undo(o.record.as_ref().unwrap(), &p);
-        assert!(matches!(u.record, Some(Record::Removed { is_dir: true, .. })));
+        assert!(matches!(
+            u.record,
+            Some(Record::Removed { is_dir: true, .. })
+        ));
         undo(u.record.as_ref().unwrap(), &p);
         assert!(d.join("Папка").is_dir(), "повтор создания");
 
@@ -1078,7 +1248,13 @@ mod tests {
         fs::create_dir(d.join("out")).unwrap();
         let p = JobProgress::default();
         p.cancel();
-        let o = transfer(Mode::Copy, &[d.join("big")], &d.join("out"), &p, &asker(Resolution::Cancel, false));
+        let o = transfer(
+            Mode::Copy,
+            &[d.join("big")],
+            &d.join("out"),
+            &p,
+            &asker(Resolution::Cancel, false),
+        );
         assert!(o.cancelled);
         assert!(!d.join("out/big").exists());
         fs::remove_dir_all(&d).unwrap();

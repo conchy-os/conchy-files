@@ -12,14 +12,14 @@ pub mod model;
 pub mod notify;
 pub mod ops;
 pub mod pick;
-pub mod portal_host;
 pub mod places;
+pub mod portal_host;
 pub mod remote;
 pub mod scan;
 pub mod search;
 pub mod settings;
-pub mod trash;
 pub mod thumbs;
+pub mod trash;
 pub mod treemap;
 pub mod uca;
 pub mod watch;
@@ -31,12 +31,13 @@ pub fn percent_decode(s: &str) -> Vec<u8> {
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
     while i < b.len() {
-        if b[i] == b'%' && i + 2 < b.len() {
-            if let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2])) {
-                out.push(h << 4 | l);
-                i += 3;
-                continue;
-            }
+        if b[i] == b'%'
+            && i + 2 < b.len()
+            && let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2]))
+        {
+            out.push(h << 4 | l);
+            i += 3;
+            continue;
         }
         out.push(b[i]);
         i += 1;

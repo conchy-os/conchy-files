@@ -9,11 +9,14 @@ use conchy_files::model::human_size;
 use conchy_files::ops::Mode;
 use conchy_files::places::{self, Target};
 use gpui::{
-    AnyElement, ClickEvent, Context, Hsla, MouseButton, MouseDownEvent, SharedString, div, hsla, img,
-    prelude::*, px, rgb, svg, uniform_list,
+    AnyElement, ClickEvent, Context, Hsla, MouseButton, MouseDownEvent, SharedString, div, hsla,
+    img, prelude::*, px, rgb, svg, uniform_list,
 };
 
-use super::{ACCENT, BORDER, DIM, FilesWindow, GoBack, GoForward, GoHome, GoUp, PANEL, SEL_BG, TEXT, items_label};
+use super::{
+    ACCENT, BORDER, DIM, FilesWindow, GoBack, GoForward, GoHome, GoUp, PANEL, SEL_BG, TEXT,
+    items_label,
+};
 
 // Размеры при шрифте 13 px; растут вместе с `theme.font-size` из files.kdl.
 const BASE_FONT: f32 = 13.0;
@@ -26,7 +29,10 @@ const COL_DATE: f32 = 150.0;
 /// Иконка из темы по пути или пустое место того же размера.
 pub(super) fn icon(path: Option<&PathBuf>, size: f32) -> AnyElement {
     match path {
-        Some(p) => img(p.clone()).size(px(size)).flex_shrink_0().into_any_element(),
+        Some(p) => img(p.clone())
+            .size(px(size))
+            .flex_shrink_0()
+            .into_any_element(),
         None => div().size(px(size)).flex_shrink_0().into_any_element(),
     }
 }
@@ -35,7 +41,12 @@ pub(super) fn icon(path: Option<&PathBuf>, size: f32) -> AnyElement {
 pub(super) fn symbolic(name: &str, fallback: &'static str, color: impl Into<Hsla>) -> AnyElement {
     let color = color.into();
     match icons::symbolic(name) {
-        Some(p) => svg().path(SharedString::from(p.display().to_string())).size(px(16.)).flex_shrink_0().text_color(color).into_any_element(),
+        Some(p) => svg()
+            .path(SharedString::from(p.display().to_string()))
+            .size(px(16.))
+            .flex_shrink_0()
+            .text_color(color)
+            .into_any_element(),
         None => div().text_color(color).child(fallback).into_any_element(),
     }
 }
@@ -61,7 +72,11 @@ impl FilesWindow {
 
     pub(super) fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let parent = self.current_dir().and_then(Path::parent).is_some();
-        let nav = |id: &'static str, icon_name: &str, fb: &'static str, enabled: bool, tip: &'static str| {
+        let nav = |id: &'static str,
+                   icon_name: &str,
+                   fb: &'static str,
+                   enabled: bool,
+                   tip: &'static str| {
             div()
                 .id(id)
                 .size(px(28.))
@@ -71,7 +86,11 @@ impl FilesWindow {
                 .rounded_md()
                 .flex_shrink_0()
                 .when(enabled, |d| d.cursor_pointer().hover(|s| s.bg(rgb(BORDER))))
-                .child(symbolic(icon_name, fb, rgb(if enabled { TEXT } else { BORDER })))
+                .child(symbolic(
+                    icon_name,
+                    fb,
+                    rgb(if enabled { TEXT } else { BORDER }),
+                ))
                 .tooltip(tooltip(tip))
         };
         div()
@@ -84,25 +103,50 @@ impl FilesWindow {
             .bg(rgb(PANEL))
             .border_b_1()
             .border_color(rgb(BORDER))
-            .child(nav("back", "go-previous", "‹", !self.back.is_empty(), "Назад (Alt+←)").on_click(
-                cx.listener(|this, _: &ClickEvent, w, cx| this.go_back(&GoBack, w, cx)),
-            ))
-            .child(nav("forward", "go-next", "›", !self.forward.is_empty(), "Вперёд (Alt+→)").on_click(
-                cx.listener(|this, _: &ClickEvent, w, cx| this.go_forward(&GoForward, w, cx)),
-            ))
-            .child(nav("up", "go-up", "↑", parent, "Вверх (Alt+↑)").on_click(
-                cx.listener(|this, _: &ClickEvent, w, cx| this.go_up(&GoUp, w, cx)),
-            ))
-            .child(nav("home", "go-home", "⌂", true, "Домашняя папка (Alt+Home)").on_click(
-                cx.listener(|this, _: &ClickEvent, w, cx| this.go_home(&GoHome, w, cx)),
-            ))
+            .child(
+                nav(
+                    "back",
+                    "go-previous",
+                    "‹",
+                    !self.back.is_empty(),
+                    "Назад (Alt+←)",
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, w, cx| this.go_back(&GoBack, w, cx))),
+            )
+            .child(
+                nav(
+                    "forward",
+                    "go-next",
+                    "›",
+                    !self.forward.is_empty(),
+                    "Вперёд (Alt+→)",
+                )
+                .on_click(
+                    cx.listener(|this, _: &ClickEvent, w, cx| this.go_forward(&GoForward, w, cx)),
+                ),
+            )
+            .child(
+                nav("up", "go-up", "↑", parent, "Вверх (Alt+↑)")
+                    .on_click(cx.listener(|this, _: &ClickEvent, w, cx| this.go_up(&GoUp, w, cx))),
+            )
+            .child(
+                nav("home", "go-home", "⌂", true, "Домашняя папка (Alt+Home)").on_click(
+                    cx.listener(|this, _: &ClickEvent, w, cx| this.go_home(&GoHome, w, cx)),
+                ),
+            )
             .child(div().w(px(6.)))
             .child(self.render_location(cx))
             .child(div().w(px(6.)))
             .child(
-                nav("panel", "document-properties", "ⓘ", true, "Анализ места и свойства (Ctrl+I)")
-                    .when(self.config.panel_visible, |d| d.bg(rgb(SEL_BG)))
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_panel(cx))),
+                nav(
+                    "panel",
+                    "document-properties",
+                    "ⓘ",
+                    true,
+                    "Анализ места и свойства (Ctrl+I)",
+                )
+                .when(self.config.panel_visible, |d| d.bg(rgb(SEL_BG)))
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_panel(cx))),
             )
     }
 
@@ -112,18 +156,42 @@ impl FilesWindow {
             return search;
         }
         if let Some(field) = &self.location_edit {
-            return div().flex_1().min_w_0().child(field.render()).into_any_element();
+            return div()
+                .flex_1()
+                .min_w_0()
+                .child(field.render())
+                .into_any_element();
         }
-        let mut crumbs = div().flex().items_center().gap_0p5().min_w_0().overflow_hidden();
+        let mut crumbs = div()
+            .flex()
+            .items_center()
+            .gap_0p5()
+            .min_w_0()
+            .overflow_hidden();
         match &self.location {
             Target::Trash => {
-                crumbs = crumbs.child(crumb("crumb-trash", "user-trash", "Корзина".into(), true, cx, |_, _| {}));
+                crumbs = crumbs.child(crumb(
+                    "crumb-trash",
+                    "user-trash",
+                    "Корзина".into(),
+                    true,
+                    cx,
+                    |_, _| {},
+                ));
             }
             Target::Dir(cur) => {
                 let home = places::home();
                 // Внутри домашней папки путь начинается с неё, как в Thunar.
-                let start: PathBuf = if cur.starts_with(&home) { home.clone() } else { "/".into() };
-                let mut parts: Vec<PathBuf> = cur.ancestors().take_while(|a| a.starts_with(&start)).map(Path::to_path_buf).collect();
+                let start: PathBuf = if cur.starts_with(&home) {
+                    home.clone()
+                } else {
+                    "/".into()
+                };
+                let mut parts: Vec<PathBuf> = cur
+                    .ancestors()
+                    .take_while(|a| a.starts_with(&start))
+                    .map(Path::to_path_buf)
+                    .collect();
                 parts.reverse();
                 for (i, p) in parts.into_iter().enumerate() {
                     if i > 0 {
@@ -138,9 +206,14 @@ impl FilesWindow {
                         ("", places::display_name(&p))
                     };
                     let target = p.clone();
-                    crumbs = crumbs.child(crumb(("crumb", i), icon_name, label, current, cx, move |this, cx| {
-                        this.navigate(Target::Dir(target.clone()), cx)
-                    }));
+                    crumbs = crumbs.child(crumb(
+                        ("crumb", i),
+                        icon_name,
+                        label,
+                        current,
+                        cx,
+                        move |this, cx| this.navigate(Target::Dir(target.clone()), cx),
+                    ));
                 }
             }
         }
@@ -162,7 +235,15 @@ impl FilesWindow {
     }
 
     pub(super) fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let heading = |t: &'static str| div().px_3().pt_3().pb_1().text_color(rgb(DIM)).text_size(px(11.)).child(t);
+        let heading = |t: &'static str| {
+            div()
+                .px_3()
+                .pt_3()
+                .pb_1()
+                .text_color(rgb(DIM))
+                .text_size(px(11.))
+                .child(t)
+        };
         let mut col = div()
             .id("sidebar")
             .flex()
@@ -182,13 +263,24 @@ impl FilesWindow {
             let icon_path = icons::icons().lookup(&[place.icon.as_str(), "folder"], 16);
             col = col.child(
                 super::dnd::drop_target(side_row(("place", i), active), place.target.clone(), cx)
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.navigate(target.clone(), cx)))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.navigate(target.clone(), cx)
+                    }))
                     .child(icon(icon_path.as_ref(), 16.))
-                    .child(div().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(place.name.clone())),
+                    .child(
+                        div()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .whitespace_nowrap()
+                            .child(place.name.clone()),
+                    ),
             );
         }
 
-        col = col.child(heading("Устройства")).children(self.render_devices(cx));
+        col = col
+            .child(heading("Устройства"))
+            .children(self.render_devices(cx));
         let network = self.render_network(cx);
         if !network.is_empty() {
             col = col.child(heading("Сеть")).children(network);
@@ -196,11 +288,24 @@ impl FilesWindow {
         col
     }
 
-    pub(super) fn render_list(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn render_list(
+        &mut self,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let grid = self.view_mode != super::grid::ViewMode::List;
         let trash = self.in_trash();
-        let header_cell = |id: &'static str, label: &'static str, key: SortKey, w: Option<f32>, right: bool, cx: &mut Context<Self>| {
-            let arrow = if self.sort.key == key { if self.sort.ascending { " ▴" } else { " ▾" } } else { "" };
+        let header_cell = |id: &'static str,
+                           label: &'static str,
+                           key: SortKey,
+                           w: Option<f32>,
+                           right: bool,
+                           cx: &mut Context<Self>| {
+            let arrow = if self.sort.key == key {
+                if self.sort.ascending { " ▴" } else { " ▾" }
+            } else {
+                ""
+            };
             let d = div()
                 .id(id)
                 .flex()
@@ -226,10 +331,50 @@ impl FilesWindow {
             .border_b_1()
             .border_color(rgb(BORDER))
             .child(header_cell("h-name", "Имя", SortKey::Name, None, false, cx))
-            .child(header_cell("h-size", "Размер", SortKey::Size, Some(self.scaled(COL_SIZE)), true, cx))
-            .when(self.show_share(), |d| d.child(header_cell("h-share", "% от папки", SortKey::Size, Some(self.scaled(COL_SHARE)), false, cx)))
-            .child(header_cell("h-type", if trash { "Исходное место" } else if self.search.is_some() { "Где" } else { "Тип" }, SortKey::Type, Some(self.scaled(COL_TYPE)), false, cx))
-            .child(header_cell("h-date", if trash { "Удалён" } else { "Изменён" }, SortKey::Modified, Some(self.scaled(COL_DATE)), false, cx));
+            .child(header_cell(
+                "h-size",
+                "Размер",
+                SortKey::Size,
+                Some(self.scaled(COL_SIZE)),
+                true,
+                cx,
+            ))
+            .when(self.show_share(), |d| {
+                d.child(header_cell(
+                    "h-share",
+                    "% от папки",
+                    SortKey::Size,
+                    Some(self.scaled(COL_SHARE)),
+                    false,
+                    cx,
+                ))
+            })
+            .child(header_cell(
+                "h-type",
+                if trash {
+                    "Исходное место"
+                } else if self.search.is_some() {
+                    "Где"
+                } else {
+                    "Тип"
+                },
+                SortKey::Type,
+                Some(self.scaled(COL_TYPE)),
+                false,
+                cx,
+            ))
+            .child(header_cell(
+                "h-date",
+                if trash {
+                    "Удалён"
+                } else {
+                    "Изменён"
+                },
+                SortKey::Modified,
+                Some(self.scaled(COL_DATE)),
+                false,
+                cx,
+            ));
 
         let body: AnyElement = if let Some(err) = &self.load_error {
             placeholder(err.clone())
@@ -273,9 +418,12 @@ impl FilesWindow {
 
         div()
             .id("list")
-            .when_some(self.current_dir().filter(|_| self.search.is_none()).map(Path::to_path_buf), |d, dir| {
-                super::dnd::drop_target(d, Target::Dir(dir), cx)
-            })
+            .when_some(
+                self.current_dir()
+                    .filter(|_| self.search.is_none())
+                    .map(Path::to_path_buf),
+                |d, dir| super::dnd::drop_target(d, Target::Dir(dir), cx),
+            )
             .flex()
             .flex_col()
             .flex_1()
@@ -308,21 +456,32 @@ impl FilesWindow {
         let is_cursor = self.cursor.as_ref() == Some(&e.path);
         let dim = cut.contains(&e.path.as_path()) || e.is_hidden();
         // Тащат выделенное целиком, если строка в нём; иначе — только эту строку.
-        let dragged = if selected { self.target_paths() } else { vec![e.path.clone()] };
+        let dragged = if selected {
+            self.target_paths()
+        } else {
+            vec![e.path.clone()]
+        };
         let drop_dir = (e.is_dir && e.trash.is_none()).then(|| e.path.clone());
         div()
             .id(("row", pos))
             .when(e.trash.is_none(), |d| {
-                d.on_drag(super::dnd::DraggedFiles { paths: dragged }, |d, _, _, cx| cx.new(|_| super::dnd::DragPreview::new(d)))
+                d.on_drag(
+                    super::dnd::DraggedFiles { paths: dragged },
+                    |d, _, _, cx| cx.new(|_| super::dnd::DragPreview::new(d)),
+                )
             })
-            .when_some(drop_dir, |d, dir| super::dnd::drop_target(d, Target::Dir(dir), cx))
+            .when_some(drop_dir, |d, dir| {
+                super::dnd::drop_target(d, Target::Dir(dir), cx)
+            })
             .flex()
             .items_center()
             .h(px(self.scaled(ROW_H)))
             .w_full()
             .when(selected, |d| d.bg(rgb(SEL_BG)))
             .when(!selected, |d| d.hover(|s| s.bg(hsla(0.0, 0.0, 1.0, 0.04))))
-            .when(is_cursor && !selected, |d| d.border_1().border_color(rgb(BORDER)))
+            .when(is_cursor && !selected, |d| {
+                d.border_1().border_color(rgb(BORDER))
+            })
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
@@ -368,13 +527,29 @@ impl FilesWindow {
                             .child(e.name.clone()),
                     ),
             )
-            .child(cell(self.scaled(COL_SIZE)).justify_end().text_color(rgb(DIM)).child(row.size.clone()))
+            .child(
+                cell(self.scaled(COL_SIZE))
+                    .justify_end()
+                    .text_color(rgb(DIM))
+                    .child(row.size.clone()),
+            )
             .when(self.show_share(), |d| {
                 let share = self.share_of(e);
-                d.child(cell(self.scaled(COL_SHARE)).child(share_bar(share, self.scaled(COL_SHARE) - 16.0)))
+                d.child(
+                    cell(self.scaled(COL_SHARE))
+                        .child(share_bar(share, self.scaled(COL_SHARE) - 16.0)),
+                )
             })
-            .child(cell(self.scaled(COL_TYPE)).text_color(rgb(DIM)).child(row.kind.clone()))
-            .child(cell(self.scaled(COL_DATE)).text_color(rgb(DIM)).child(row.date.clone()))
+            .child(
+                cell(self.scaled(COL_TYPE))
+                    .text_color(rgb(DIM))
+                    .child(row.kind.clone()),
+            )
+            .child(
+                cell(self.scaled(COL_DATE))
+                    .text_color(rgb(DIM))
+                    .child(row.date.clone()),
+            )
             .into_any_element()
     }
 
@@ -390,22 +565,42 @@ impl FilesWindow {
                 let n = e.items.map(items_label).unwrap_or_default();
                 format!("«{}»  {}  ·  {n}", e.name, r.kind)
             } else if let Some(t) = &e.trash {
-                format!("«{}» ({})  ·  было в {}", e.name, human_size(e.size), t.original.parent().map(|p| p.display().to_string()).unwrap_or_default())
+                format!(
+                    "«{}» ({})  ·  было в {}",
+                    e.name,
+                    human_size(e.size),
+                    t.original
+                        .parent()
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_default()
+                )
             } else {
                 let mut s = format!("«{}» ({})  {}", e.name, human_size(e.size), r.kind);
-                if e.is_symlink {
-                    if let Ok(t) = std::fs::read_link(&e.path) {
-                        s.push_str(&format!("  →  {}", t.display()));
-                    }
+                if e.is_symlink
+                    && let Ok(t) = std::fs::read_link(&e.path)
+                {
+                    s.push_str(&format!("  →  {}", t.display()));
                 }
                 s
             }
         } else if sel.len() > 1 {
             let size: u64 = sel.iter().map(|&i| total_size(&self.rows[i].entry)).sum();
-            format!("Выбрано: {}  ({})", items_label(sel.len() as u64), human_size(size))
+            format!(
+                "Выбрано: {}  ({})",
+                items_label(sel.len() as u64),
+                human_size(size)
+            )
         } else {
-            let size: u64 = self.visible.iter().map(|&i| total_size(&self.rows[i].entry)).sum();
-            let mut s = format!("{}  ({})", items_label(self.visible.len() as u64), human_size(size));
+            let size: u64 = self
+                .visible
+                .iter()
+                .map(|&i| total_size(&self.rows[i].entry))
+                .sum();
+            let mut s = format!(
+                "{}  ({})",
+                items_label(self.visible.len() as u64),
+                human_size(size)
+            );
             if let Some((_, free)) = self.space {
                 s.push_str(&format!(",  свободно: {}", human_size(free)));
             }
@@ -415,7 +610,11 @@ impl FilesWindow {
         let right = if let Some(job) = &self.job {
             let p = &job.progress;
             let frac = p.fraction();
-            let current = p.current.lock().map(|c| conchy_files::ops::display_name(&c)).unwrap_or_default();
+            let current = p
+                .current
+                .lock()
+                .map(|c| conchy_files::ops::display_name(&c))
+                .unwrap_or_default();
             Some(
                 div()
                     .flex()
@@ -425,7 +624,14 @@ impl FilesWindow {
                     .text_color(rgb(TEXT))
                     .child(format!("{}… {:.0}%", job.title, frac * 100.0))
                     .child(progress_bar(frac, 120.))
-                    .child(div().max_w(px(200.)).overflow_hidden().text_ellipsis().text_color(rgb(DIM)).child(current))
+                    .child(
+                        div()
+                            .max_w(px(200.))
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .text_color(rgb(DIM))
+                            .child(current),
+                    )
                     .child(
                         div()
                             .id("cancel-job")
@@ -442,7 +648,13 @@ impl FilesWindow {
                     .into_any_element(),
             )
         } else {
-            self.current_notice().map(|n| div().flex_shrink_0().text_color(rgb(ACCENT)).child(n.to_string()).into_any_element())
+            self.current_notice().map(|n| {
+                div()
+                    .flex_shrink_0()
+                    .text_color(rgb(ACCENT))
+                    .child(n.to_string())
+                    .into_any_element()
+            })
         };
 
         div()
@@ -458,7 +670,13 @@ impl FilesWindow {
             .border_color(rgb(BORDER))
             .text_color(rgb(DIM))
             .whitespace_nowrap()
-            .child(div().min_w_0().overflow_hidden().text_ellipsis().child(text))
+            .child(
+                div()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .child(text),
+            )
             .children(right)
     }
 }
@@ -481,7 +699,9 @@ impl Render for Tip {
     }
 }
 
-pub(super) fn tooltip(text: impl Into<SharedString>) -> impl Fn(&mut gpui::Window, &mut gpui::App) -> gpui::AnyView + 'static {
+pub(super) fn tooltip(
+    text: impl Into<SharedString>,
+) -> impl Fn(&mut gpui::Window, &mut gpui::App) -> gpui::AnyView + 'static {
     let text = text.into();
     move |_, cx| cx.new(|_| Tip(text.clone())).into()
 }
@@ -494,7 +714,9 @@ fn crumb(
     cx: &mut Context<FilesWindow>,
     on: impl Fn(&mut FilesWindow, &mut Context<FilesWindow>) + 'static,
 ) -> AnyElement {
-    let icon_path = (!icon_name.is_empty()).then(|| icons::icons().lookup(&[icon_name], 16)).flatten();
+    let icon_path = (!icon_name.is_empty())
+        .then(|| icons::icons().lookup(&[icon_name], 16))
+        .flatten();
     div()
         .id(id)
         .flex()
@@ -507,7 +729,9 @@ fn crumb(
         .flex_shrink_0()
         .cursor_pointer()
         .when(current, |d| d.bg(rgb(BORDER)).text_color(rgb(TEXT)))
-        .when(!current, |d| d.text_color(rgb(DIM)).hover(|s| s.bg(rgb(BORDER))))
+        .when(!current, |d| {
+            d.text_color(rgb(DIM)).hover(|s| s.bg(rgb(BORDER)))
+        })
         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
             cx.stop_propagation();
             on(this, cx);
@@ -542,7 +766,16 @@ fn share_bar(share: Option<f64>, w: f32) -> impl IntoElement {
         .h(px(15.))
         .rounded_sm()
         .bg(rgb(BORDER))
-        .child(div().absolute().top_0().left_0().h_full().rounded_sm().bg(rgb(0x3d59a1)).w(px((s * w as f64) as f32)))
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .h_full()
+                .rounded_sm()
+                .bg(rgb(0x3d59a1))
+                .w(px((s * w as f64) as f32)),
+        )
         .child(
             div()
                 .absolute()
@@ -562,14 +795,27 @@ fn share_bar(share: Option<f64>, w: f32) -> impl IntoElement {
 }
 
 pub(super) fn usage_bar(used: f32) -> impl IntoElement {
-    let color = if used > 0.9 { rgb(super::DANGER) } else { rgb(ACCENT) };
+    let color = if used > 0.9 {
+        rgb(super::DANGER)
+    } else {
+        rgb(ACCENT)
+    };
     div()
         .relative()
         .w_full()
         .h(px(4.))
         .rounded_sm()
         .bg(rgb(BORDER))
-        .child(div().absolute().top_0().left_0().h_full().rounded_sm().bg(color).w(gpui::relative(used.clamp(0.0, 1.0))))
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .h_full()
+                .rounded_sm()
+                .bg(color)
+                .w(gpui::relative(used.clamp(0.0, 1.0))),
+        )
 }
 
 fn progress_bar(frac: f32, w: f32) -> impl IntoElement {
@@ -579,7 +825,16 @@ fn progress_bar(frac: f32, w: f32) -> impl IntoElement {
         .h(px(6.))
         .rounded_sm()
         .bg(rgb(BORDER))
-        .child(div().absolute().top_0().left_0().h_full().rounded_sm().bg(rgb(ACCENT)).w(px(w * frac.clamp(0.0, 1.0))))
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .h_full()
+                .rounded_sm()
+                .bg(rgb(ACCENT))
+                .w(px(w * frac.clamp(0.0, 1.0))),
+        )
 }
 
 /// Размер с содержимым: у папки — посчитанный анализом, если он уже есть.
@@ -588,9 +843,24 @@ fn total_size(e: &conchy_files::dir::Entry) -> u64 {
 }
 
 fn cell(w: f32) -> gpui::Div {
-    div().w(px(w)).flex_shrink_0().flex().items_center().px_2().overflow_hidden().whitespace_nowrap().text_ellipsis()
+    div()
+        .w(px(w))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .px_2()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_ellipsis()
 }
 
 fn placeholder(text: String) -> AnyElement {
-    div().size_full().flex().items_center().justify_center().text_color(rgb(DIM)).child(text).into_any_element()
+    div()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_color(rgb(DIM))
+        .child(text)
+        .into_any_element()
 }

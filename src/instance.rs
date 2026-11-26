@@ -32,7 +32,9 @@ impl Request {
 pub fn socket_path() -> PathBuf {
     let dir = std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|| std::env::temp_dir().join(format!("conchy-files-{}", unsafe { libc::getuid() })));
+        .unwrap_or_else(|| {
+            std::env::temp_dir().join(format!("conchy-files-{}", unsafe { libc::getuid() }))
+        });
     dir.join("conchy-files.sock")
 }
 
@@ -73,7 +75,14 @@ pub fn decode(data: &[u8]) -> Vec<Request> {
 pub fn send_to_running(socket: &Path, reqs: &[Request]) -> io::Result<bool> {
     let mut s = match UnixStream::connect(socket) {
         Ok(s) => s,
-        Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused) => return Ok(false),
+        Err(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+            ) =>
+        {
+            return Ok(false);
+        }
         Err(e) => return Err(e),
     };
     s.set_write_timeout(Some(Duration::from_secs(2)))?;
@@ -124,8 +133,14 @@ pub fn arg_to_path(arg: &str) -> Option<PathBuf> {
     match arg.strip_prefix("file://") {
         Some(rest) => {
             // file://host/path — хост пропускаем.
-            let rest = if rest.starts_with('/') { rest } else { &rest[rest.find('/')?..] };
-            Some(PathBuf::from(std::ffi::OsString::from_vec(crate::percent_decode(rest))))
+            let rest = if rest.starts_with('/') {
+                rest
+            } else {
+                &rest[rest.find('/')?..]
+            };
+            Some(PathBuf::from(std::ffi::OsString::from_vec(
+                crate::percent_decode(rest),
+            )))
         }
         None if arg.contains("://") => None,
         None => Some(PathBuf::from(arg)),
@@ -144,8 +159,14 @@ mod tests {
             Request::Properties("/".into()),
         ];
         assert_eq!(decode(&encode(&reqs)), reqs);
-        assert_eq!(decode(b"junk\0/x\0open\0/y\0"), vec![Request::Open("/y".into())]);
-        assert_eq!(arg_to_path("file:///home/u/%D0%A4%20x"), Some("/home/u/Ф x".into()));
+        assert_eq!(
+            decode(b"junk\0/x\0open\0/y\0"),
+            vec![Request::Open("/y".into())]
+        );
+        assert_eq!(
+            arg_to_path("file:///home/u/%D0%A4%20x"),
+            Some("/home/u/Ф x".into())
+        );
         assert_eq!(arg_to_path("file://localhost/etc"), Some("/etc".into()));
         assert_eq!(arg_to_path("sftp://host/x"), None);
         assert_eq!(arg_to_path("relative"), Some("relative".into()));
@@ -157,7 +178,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let sock = dir.join("s.sock");
-        assert!(!send_to_running(&sock, &[Request::Open("/".into())]).unwrap(), "никого нет");
+        assert!(
+            !send_to_running(&sock, &[Request::Open("/".into())]).unwrap(),
+            "никого нет"
+        );
 
         // Устаревший файл сокета от упавшего процесса не мешает.
         drop(UnixListener::bind(&sock).unwrap());
@@ -165,7 +189,10 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         serve(listener, move |r| tx.send(r).unwrap());
         assert!(send_to_running(&sock, &[Request::Select("/etc/hosts".into())]).unwrap());
-        assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), vec![Request::Select("/etc/hosts".into())]);
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+            vec![Request::Select("/etc/hosts".into())]
+        );
         assert!(listen(&sock).is_err(), "второй основной не нужен");
         std::fs::remove_dir_all(&dir).unwrap();
     }

@@ -43,7 +43,9 @@ pub struct ScanOptions {
 
 impl Default for ScanOptions {
     fn default() -> Self {
-        Self { one_file_system: true }
+        Self {
+            one_file_system: true,
+        }
     }
 }
 
@@ -108,7 +110,11 @@ fn scan_dir(path: PathBuf, name: Box<str>, meta: &fs::Metadata, ctx: &Ctx) -> Ra
         if meta.is_dir() {
             if ctx.opts.one_file_system && meta.dev() != ctx.root_dev {
                 // Точка монтирования другой ФС: показываем пустой папкой.
-                node.children.push(RawNode { name: child_name, is_dir: true, ..Default::default() });
+                node.children.push(RawNode {
+                    name: child_name,
+                    is_dir: true,
+                    ..Default::default()
+                });
                 continue;
             }
             subdirs.push((entry.path(), child_name, meta));
@@ -136,10 +142,24 @@ fn scan_dir(path: PathBuf, name: Box<str>, meta: &fs::Metadata, ctx: &Ctx) -> Ra
 fn file_node(name: Box<str>, meta: &fs::Metadata, ctx: &Ctx) -> RawNode {
     ctx.progress.files.fetch_add(1, Ordering::Relaxed);
     let duplicate = meta.nlink() > 1
-        && !ctx.seen_links.lock().unwrap().insert((meta.dev(), meta.ino()));
-    let (size, alloc) = if duplicate { (0, 0) } else { (meta.len(), meta.blocks() * 512) };
+        && !ctx
+            .seen_links
+            .lock()
+            .unwrap()
+            .insert((meta.dev(), meta.ino()));
+    let (size, alloc) = if duplicate {
+        (0, 0)
+    } else {
+        (meta.len(), meta.blocks() * 512)
+    };
     ctx.progress.bytes.fetch_add(size, Ordering::Relaxed);
-    RawNode { name, is_dir: false, size, alloc, children: Vec::new() }
+    RawNode {
+        name,
+        is_dir: false,
+        size,
+        alloc,
+        children: Vec::new(),
+    }
 }
 
 fn os_to_box(s: &OsStr) -> Box<str> {
@@ -152,7 +172,8 @@ mod tests {
     use std::io::Write;
 
     fn tmpdir(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("conchy-files-test-{tag}-{}", std::process::id()));
+        let d =
+            std::env::temp_dir().join(format!("conchy-files-test-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         d
@@ -176,7 +197,11 @@ mod tests {
         let root = scan(&d, &ScanOptions::default(), &p).unwrap();
         // Размер симлинка — длина пути, на который он указывает.
         let link_len = fs::symlink_metadata(d.join("loop")).unwrap().len();
-        assert_eq!(root.size, 1500 + link_len, "жёсткая ссылка считается один раз");
+        assert_eq!(
+            root.size,
+            1500 + link_len,
+            "жёсткая ссылка считается один раз"
+        );
         assert_eq!(p.files.load(Ordering::Relaxed), 4); // 2 файла + ссылка + симлинк
         let a = root.children.iter().find(|c| &*c.name == "a").unwrap();
         assert!(a.is_dir);

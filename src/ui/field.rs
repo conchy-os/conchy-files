@@ -21,7 +21,10 @@ impl TextField {
         let text = text.into();
         let end = select.end.min(text.len());
         let start = select.start.min(end);
-        Self { text, sel: start..end }
+        Self {
+            text,
+            sel: start..end,
+        }
     }
 
     pub fn insert(&mut self, s: &str) {
@@ -37,11 +40,19 @@ impl TextField {
         match ks.key.as_str() {
             "a" if m.control => self.sel = 0..self.text.len(),
             "left" => {
-                let at = if self.sel.is_empty() { self.prev(self.sel.start) } else { self.sel.start };
+                let at = if self.sel.is_empty() {
+                    self.prev(self.sel.start)
+                } else {
+                    self.sel.start
+                };
                 self.sel = at..at;
             }
             "right" => {
-                let at = if self.sel.is_empty() { self.next(self.sel.end) } else { self.sel.end };
+                let at = if self.sel.is_empty() {
+                    self.next(self.sel.end)
+                } else {
+                    self.sel.end
+                };
                 self.sel = at..at;
             }
             "home" => self.sel = 0..0,
@@ -67,11 +78,17 @@ impl TextField {
     }
 
     fn prev(&self, i: usize) -> usize {
-        self.text[..i].char_indices().next_back().map_or(0, |(j, _)| j)
+        self.text[..i]
+            .char_indices()
+            .next_back()
+            .map_or(0, |(j, _)| j)
     }
 
     fn next(&self, i: usize) -> usize {
-        self.text[i..].chars().next().map_or(i, |c| i + c.len_utf8())
+        self.text[i..]
+            .chars()
+            .next()
+            .map_or(i, |c| i + c.len_utf8())
     }
 
     pub fn render(&self) -> impl IntoElement {
@@ -84,7 +101,13 @@ impl TextField {
     }
 
     fn render_inner(&self, masked: bool) -> impl IntoElement {
-        let show = |s: &str| if masked { "•".repeat(s.chars().count()) } else { s.to_string() };
+        let show = |s: &str| {
+            if masked {
+                "•".repeat(s.chars().count())
+            } else {
+                s.to_string()
+            }
+        };
         let before = show(&self.text[..self.sel.start]);
         let selected = show(&self.text[self.sel.clone()]);
         let after = show(&self.text[self.sel.end..]);
@@ -104,7 +127,9 @@ impl TextField {
             .text_color(rgb(TEXT))
             .child(div().flex_shrink_0().child(before))
             .when(selected.is_empty(), |d| d.child(caret))
-            .when(!selected.is_empty(), |d| d.child(div().flex_shrink_0().bg(rgb(SEL_BG)).child(selected)))
+            .when(!selected.is_empty(), |d| {
+                d.child(div().flex_shrink_0().bg(rgb(SEL_BG)).child(selected))
+            })
             .child(div().flex_shrink_0().child(after))
             .when(self.text.is_empty(), |d| d.border_color(rgb(BORDER)))
     }
@@ -115,7 +140,11 @@ mod tests {
     use super::*;
 
     fn ks(key: &str, ch: Option<&str>) -> Keystroke {
-        Keystroke { key: key.into(), key_char: ch.map(Into::into), ..Default::default() }
+        Keystroke {
+            key: key.into(),
+            key_char: ch.map(Into::into),
+            ..Default::default()
+        }
     }
 
     #[test]

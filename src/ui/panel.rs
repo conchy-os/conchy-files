@@ -22,9 +22,9 @@ use conchy_files::scan::{Progress, ScanOptions, scan};
 use conchy_files::treemap::Rect;
 use conchy_files::{dir, icons, mime, ops};
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, ContentMask, Context, CursorStyle, Hsla, MouseButton, MouseDownEvent,
-    MouseMoveEvent, ObjectFit, Pixels, Task, TextRun, Timer, Window, canvas, div, hsla, img, linear_color_stop,
-    linear_gradient, point, prelude::*, px, quad, rgb, size,
+    AnyElement, App, Bounds, ClickEvent, ContentMask, Context, CursorStyle, Hsla, MouseButton,
+    MouseDownEvent, MouseMoveEvent, ObjectFit, Pixels, Task, TextRun, Timer, Window, canvas, div,
+    hsla, img, linear_color_stop, linear_gradient, point, prelude::*, px, quad, rgb, size,
 };
 
 use super::{ACCENT, BG, BORDER, DANGER, DIM, FilesWindow, PANEL, TEXT, items_label};
@@ -59,7 +59,10 @@ pub(super) struct Analysis {
 impl Analysis {
     /// Самая глубокая проверка этого сеанса, покрывающая `p`.
     fn fresh_for(&self, p: &Path) -> Option<&(PathBuf, Instant, Duration)> {
-        self.fresh.iter().filter(|(f, ..)| p.starts_with(f)).max_by_key(|(f, ..)| f.as_os_str().len())
+        self.fresh
+            .iter()
+            .filter(|(f, ..)| p.starts_with(f))
+            .max_by_key(|(f, ..)| f.as_os_str().len())
     }
 
     /// Стоит ли хранить на диске: пересчитывать его заметно долго.
@@ -73,7 +76,11 @@ enum ScanResult {
     /// Новое дерево с корнем в просканированной папке.
     New(Tree),
     /// Папка внутри уже имеющегося дерева: свежие данные вклеены в его копию.
-    Patched { tree: Tree, base_root: PathBuf, generation: u64 },
+    Patched {
+        tree: Tree,
+        base_root: PathBuf,
+        generation: u64,
+    },
 }
 
 pub(super) struct Scanning {
@@ -89,6 +96,10 @@ struct MapCache {
     cells: Vec<Cell>,
 }
 
+/// Ключ и кеш сводки: (указатель на дерево, поколение анализа, узел).
+type SummaryKey = (usize, u64, NodeId);
+type SummaryCache = RefCell<Option<(SummaryKey, Rc<Summary>)>>;
+
 #[derive(Default)]
 pub(super) struct PanelState {
     pub done: Vec<Analysis>,
@@ -96,7 +107,7 @@ pub(super) struct PanelState {
     pub failed: Option<(PathBuf, String)>,
     /// Растёт при каждом изменении деревьев: сбрасывает кеши раскладки и сводки.
     pub generation: u64,
-    summary: RefCell<Option<((usize, u64, NodeId), Rc<Summary>)>>,
+    summary: SummaryCache,
     map: Rc<RefCell<MapCache>>,
     hovered: Option<Cell>,
     /// Ячейка, выбранная щелчком на карте (двойной щелчок — показать в списке).
@@ -131,7 +142,11 @@ impl FilesWindow {
         let sel = self.selected_rows();
         if let [ix] = sel[..] {
             let e = &self.rows[ix].entry;
-            return if e.is_dir && !e.is_symlink { PanelTarget::Dir(e.path.clone()) } else { PanelTarget::File(ix) };
+            return if e.is_dir && !e.is_symlink {
+                PanelTarget::Dir(e.path.clone())
+            } else {
+                PanelTarget::File(ix)
+            };
         }
         match self.current_dir() {
             Some(d) => PanelTarget::Dir(d.to_path_buf()),
@@ -174,11 +189,13 @@ impl FilesWindow {
             PanelTarget::File(ix) => self.ensure_preview(ix, cx),
             PanelTarget::Dir(_) => {
                 // Работаем с текущей папкой: её дерево покрывает и выделенные подпапки.
-                let Some(cwd) = self.current_dir().map(Path::to_path_buf) else { return };
-                if let Some(s) = &self.panel.scanning {
-                    if cwd.starts_with(&s.root) {
-                        return;
-                    }
+                let Some(cwd) = self.current_dir().map(Path::to_path_buf) else {
+                    return;
+                };
+                if let Some(s) = &self.panel.scanning
+                    && cwd.starts_with(&s.root)
+                {
+                    return;
                 }
                 if let Some((a, _)) = self.analysis_for(&cwd) {
                     // Данные из кеша уже на экране; перепроверяем только эту папку.
@@ -208,7 +225,9 @@ impl FilesWindow {
         self.panel.misses.clear();
         if !self.config.cache_enabled {
             self.panel.cache = None;
-            cx.background_executor().spawn(async { DiskCache::clear(&DiskCache::default_dir()) }).detach();
+            cx.background_executor()
+                .spawn(async { DiskCache::clear(&DiskCache::default_dir()) })
+                .detach();
             return;
         }
         let cache = Arc::new(DiskCache::new(
@@ -217,12 +236,16 @@ impl FilesWindow {
             Duration::from_secs(self.config.cache_max_age_days as u64 * 86_400),
         ));
         self.panel.cache = Some(cache.clone());
-        cx.background_executor().spawn(async move { cache.cleanup() }).detach();
+        cx.background_executor()
+            .spawn(async move { cache.cleanup() })
+            .detach();
     }
 
     /// Ищет в дисковом кеше дерево для `dir` или папки выше (в фоне).
     fn load_from_cache(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
-        let Some(cache) = self.panel.cache.clone() else { return };
+        let Some(cache) = self.panel.cache.clone() else {
+            return;
+        };
         let job = cx.background_executor().spawn({
             let dir = dir.clone();
             async move { cache.load_nearest(&dir) }
@@ -241,7 +264,9 @@ impl FilesWindow {
                         // В памяти уже есть дерево, которое правда содержит эту папку, — оно не хуже кеша.
                         let dev = dev_of(&root).unwrap_or(0);
                         if this.analysis_for(&for_dir).is_none() {
-                            this.panel.done.retain(|a| a.dev != dev || !analysis::root_path(&a.tree).starts_with(&root));
+                            this.panel.done.retain(|a| {
+                                a.dev != dev || !analysis::root_path(&a.tree).starts_with(&root)
+                            });
                             this.panel.done.insert(
                                 0,
                                 Analysis {
@@ -292,7 +317,9 @@ impl FilesWindow {
                 root.starts_with(r)
                     && r != root
                     && dev_of(&root) == Some(a.dev)
-                    && root.parent().is_some_and(|parent| a.tree.find(parent).is_some())
+                    && root
+                        .parent()
+                        .is_some_and(|parent| a.tree.find(parent).is_some())
             })
             .map(|a| (a.tree.clone(), self.panel.generation));
         let progress = Arc::new(Progress::default());
@@ -309,7 +336,11 @@ impl FilesWindow {
                     let mut copy = (*tree).clone();
                     raw.name = ops::display_name(&r).into();
                     analysis::patch(&mut copy, vec![(r.clone(), Some(raw))]);
-                    ScanResult::Patched { tree: copy, base_root, generation }
+                    ScanResult::Patched {
+                        tree: copy,
+                        base_root,
+                        generation,
+                    }
                 }
                 None => ScanResult::New(Tree::from_raw(raw)),
             });
@@ -319,7 +350,9 @@ impl FilesWindow {
         let task = cx.spawn(async move |this, cx| {
             let (res, took) = job.await;
             let _ = this.update(cx, |this, cx| {
-                let Some(s) = &this.panel.scanning else { return };
+                let Some(s) = &this.panel.scanning else {
+                    return;
+                };
                 if s.root != task_root || s.progress.cancelled.load(Ordering::Relaxed) {
                     return;
                 }
@@ -330,7 +363,9 @@ impl FilesWindow {
                     Ok(ScanResult::New(tree)) => {
                         // Деревья внутри нового больше не нужны: новое их покрывает.
                         let dev = dev_of(&task_root).unwrap_or(0);
-                        this.panel.done.retain(|a| a.dev != dev || !analysis::root_path(&a.tree).starts_with(&task_root));
+                        this.panel.done.retain(|a| {
+                            a.dev != dev || !analysis::root_path(&a.tree).starts_with(&task_root)
+                        });
                         this.panel.done.insert(
                             0,
                             Analysis {
@@ -348,16 +383,24 @@ impl FilesWindow {
                         this.panel.done.truncate(KEEP_TREES);
                         changed = true;
                     }
-                    Ok(ScanResult::Patched { tree, base_root, generation }) => {
+                    Ok(ScanResult::Patched {
+                        tree,
+                        base_root,
+                        generation,
+                    }) => {
                         // Пока шло сканирование, дерево менялось — результат устарел, перепроверим снова.
-                        if generation == this.panel.generation {
-                            if let Some(a) = this.panel.done.iter_mut().find(|a| analysis::root_path(&a.tree) == base_root) {
-                                a.tree = Arc::new(tree);
-                                a.fresh.retain(|(f, ..)| !f.starts_with(&task_root));
-                                a.fresh.push((task_root.clone(), Instant::now(), took));
-                                a.dirty = true;
-                                changed = true;
-                            }
+                        if generation == this.panel.generation
+                            && let Some(a) = this
+                                .panel
+                                .done
+                                .iter_mut()
+                                .find(|a| analysis::root_path(&a.tree) == base_root)
+                        {
+                            a.tree = Arc::new(tree);
+                            a.fresh.retain(|(f, ..)| !f.starts_with(&task_root));
+                            a.fresh.push((task_root.clone(), Instant::now(), took));
+                            a.dirty = true;
+                            changed = true;
                         }
                     }
                     Err(e) => this.panel.failed = Some((task_root.clone(), e.to_string())),
@@ -371,7 +414,12 @@ impl FilesWindow {
                 cx.notify();
             });
         });
-        self.panel.scanning = Some(Scanning { root, progress, started: Instant::now(), _task: task });
+        self.panel.scanning = Some(Scanning {
+            root,
+            progress,
+            started: Instant::now(),
+            _task: task,
+        });
 
         cx.spawn(async move |this, cx| {
             loop {
@@ -397,14 +445,16 @@ impl FilesWindow {
             if !self.rows[i].entry.is_dir || self.rows[i].entry.trash.is_some() {
                 continue;
             }
-            let size = self.analysis_for(&self.rows[i].entry.path).map(|(a, id)| a.tree.node(id).size);
+            let size = self
+                .analysis_for(&self.rows[i].entry.path)
+                .map(|(a, id)| a.tree.node(id).size);
             let row = &mut self.rows[i];
-            if let Some(size) = size {
-                if row.entry.deep_size != Some(size) {
-                    row.entry.deep_size = Some(size);
-                    row.size = human_size(size);
-                    changed = true;
-                }
+            if let Some(size) = size
+                && row.entry.deep_size != Some(size)
+            {
+                row.entry.deep_size = Some(size);
+                row.size = human_size(size);
+                changed = true;
             }
         }
         if changed && self.sort.key == dir::SortKey::Size {
@@ -417,12 +467,19 @@ impl FilesWindow {
     pub(super) fn patch_analyses(&mut self, touched: Vec<PathBuf>, cx: &mut Context<Self>) {
         let relevant: Vec<PathBuf> = touched
             .into_iter()
-            .filter(|p| self.panel.done.iter().any(|a| p.starts_with(analysis::root_path(&a.tree))))
+            .filter(|p| {
+                self.panel
+                    .done
+                    .iter()
+                    .any(|a| p.starts_with(analysis::root_path(&a.tree)))
+            })
             .collect();
         if relevant.is_empty() {
             return;
         }
-        let job = cx.background_executor().spawn(async move { analysis::rescan(&relevant) });
+        let job = cx
+            .background_executor()
+            .spawn(async move { analysis::rescan(&relevant) });
         cx.spawn(async move |this, cx| {
             let refresh = job.await;
             let _ = this.update(cx, |this, cx| {
@@ -471,7 +528,9 @@ impl FilesWindow {
     /// Записывает изменённые деревья в фоне. Неизменённые не трогает.
     fn flush_cache(&mut self, cx: &mut Context<Self>) {
         for job in self.take_dirty() {
-            cx.background_executor().spawn(async move { job() }).detach();
+            cx.background_executor()
+                .spawn(async move { job() })
+                .detach();
         }
     }
 
@@ -484,11 +543,24 @@ impl FilesWindow {
 
     /// Деревья, которые сейчас вытеснятся из памяти, записываем, пока не потеряли.
     fn flush_overflow(&mut self) {
-        let Some(cache) = self.panel.cache.clone() else { return };
-        for a in self.panel.done.iter_mut().skip(KEEP_TREES).filter(|a| a.dirty) {
+        let Some(cache) = self.panel.cache.clone() else {
+            return;
+        };
+        for a in self
+            .panel
+            .done
+            .iter_mut()
+            .skip(KEEP_TREES)
+            .filter(|a| a.dirty)
+        {
             a.dirty = false;
             if a.worth_caching() {
-                let (tree, at, took, errors) = (a.tree.clone(), a.scanned_at, a.took.as_millis() as u64, a.errors);
+                let (tree, at, took, errors) = (
+                    a.tree.clone(),
+                    a.scanned_at,
+                    a.took.as_millis() as u64,
+                    a.errors,
+                );
                 let cache = cache.clone();
                 std::thread::spawn(move || save_one(&cache, &tree, at, took, errors));
             }
@@ -498,14 +570,21 @@ impl FilesWindow {
     /// Снимает отметки «изменено» и возвращает задания записи для деревьев,
     /// которые стоит хранить (мелкие быстрее пересчитать, чем читать).
     fn take_dirty(&mut self) -> Vec<Box<dyn FnOnce() + Send>> {
-        let Some(cache) = self.panel.cache.clone() else { return Vec::new() };
+        let Some(cache) = self.panel.cache.clone() else {
+            return Vec::new();
+        };
         let mut jobs: Vec<Box<dyn FnOnce() + Send>> = Vec::new();
         for a in self.panel.done.iter_mut().filter(|a| a.dirty) {
             a.dirty = false;
             if !a.worth_caching() {
                 continue;
             }
-            let (tree, at, took, errors) = (a.tree.clone(), a.scanned_at, a.took.as_millis() as u64, a.errors);
+            let (tree, at, took, errors) = (
+                a.tree.clone(),
+                a.scanned_at,
+                a.took.as_millis() as u64,
+                a.errors,
+            );
             let cache = cache.clone();
             jobs.push(Box::new(move || save_one(&cache, &tree, at, took, errors)));
         }
@@ -517,7 +596,12 @@ impl FilesWindow {
         if !is_texty(&e.mime) || e.broken {
             return;
         }
-        if self.panel.preview.as_ref().is_some_and(|(p, _)| *p == e.path) {
+        if self
+            .panel
+            .preview
+            .as_ref()
+            .is_some_and(|(p, _)| *p == e.path)
+        {
             return;
         }
         let path = e.path.clone();
@@ -539,11 +623,18 @@ impl FilesWindow {
 
     /// Показывает элемент в списке: выделяет его, при необходимости перейдя в его папку.
     fn reveal_path(&mut self, p: PathBuf, cx: &mut Context<Self>) {
-        let Some(parent) = p.parent().map(Path::to_path_buf) else { return };
+        let Some(parent) = p.parent().map(Path::to_path_buf) else {
+            return;
+        };
         if self.current_dir() == Some(parent.as_path()) {
-            if let Some(pos) = self.visible.iter().position(|&i| self.rows[i].entry.path == p) {
+            if let Some(pos) = self
+                .visible
+                .iter()
+                .position(|&i| self.rows[i].entry.path == p)
+            {
                 self.click_row(pos, Default::default());
-                self.list_scroll.scroll_to_item(pos, gpui::ScrollStrategy::Center);
+                self.list_scroll
+                    .scroll_to_item(pos, gpui::ScrollStrategy::Center);
             }
         } else {
             self.back.push(self.location.clone());
@@ -585,7 +676,10 @@ impl FilesWindow {
                             MouseButton::Left,
                             cx.listener(|this, ev: &MouseDownEvent, _, cx| {
                                 cx.stop_propagation();
-                                this.panel.drag = Some((f32::from(ev.position.y), this.config.panel_height as f32));
+                                this.panel.drag = Some((
+                                    f32::from(ev.position.y),
+                                    this.config.panel_height as f32,
+                                ));
                             }),
                         ),
                 )
@@ -607,7 +701,11 @@ impl FilesWindow {
                     .justify_center()
                     .gap_2()
                     .text_color(rgb(DIM))
-                    .child(div().text_color(rgb(TEXT)).child(format!("Анализ «{}»…", ops::display_name(&s.root))))
+                    .child(
+                        div()
+                            .text_color(rgb(TEXT))
+                            .child(format!("Анализ «{}»…", ops::display_name(&s.root))),
+                    )
                     .child(format!(
                         "{} файлов · {} папок · {} · {:.1} с",
                         pr.files.load(Ordering::Relaxed),
@@ -637,7 +735,9 @@ impl FilesWindow {
         };
         let facts = match self.panel.hovered.as_ref().map(|c| &c.kind) {
             Some(CellKind::Node(id)) => describe_node(tree, *id),
-            Some(CellKind::Others { count, size, .. }) => format!("ещё {} мелких элементов · {}", count, human_size(*size)),
+            Some(CellKind::Others { count, size, .. }) => {
+                format!("ещё {} мелких элементов · {}", count, human_size(*size))
+            }
             None => match self.panel.picked.filter(|id| tree.contains(*id)) {
                 Some(id) => describe_node(tree, id),
                 None => format!(
@@ -653,13 +753,28 @@ impl FilesWindow {
         let mut meta = match a.fresh_for(p) {
             Some((_, at, took)) => {
                 let age = at.elapsed().as_secs();
-                let age = if age < 60 { "только что".to_string() } else { format!("{} мин назад", age / 60) };
+                let age = if age < 60 {
+                    "только что".to_string()
+                } else {
+                    format!("{} мин назад", age / 60)
+                };
                 format!("за {:.2} с, {age}", took.as_secs_f32())
             }
             None => {
-                let checking = self.panel.scanning.as_ref().is_some_and(|s| p.starts_with(&s.root));
+                let checking = self
+                    .panel
+                    .scanning
+                    .as_ref()
+                    .is_some_and(|s| p.starts_with(&s.root));
                 let date = dir::format_date(a.scanned_at, unix_now());
-                format!("данные от {date}{}", if checking { " · проверяется…" } else { "" })
+                format!(
+                    "данные от {date}{}",
+                    if checking {
+                        " · проверяется…"
+                    } else {
+                        ""
+                    }
+                )
             }
         };
         if a.errors > 0 {
@@ -673,14 +788,37 @@ impl FilesWindow {
             .px_3()
             .h(px(30.))
             .flex_shrink_0()
-            .child(div().flex_shrink_0().text_color(rgb(TEXT)).font_weight(gpui::FontWeight::SEMIBOLD).child(title))
-            .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().text_color(rgb(DIM)).child(facts))
-            .child(div().flex_shrink_0().text_color(rgb(DIM)).text_size(px(11.)).child(meta))
             .child(
-                small_button("panel-rescan", "Обновить").on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.start_scan(root.clone(), cx);
-                    cx.notify();
-                })),
+                div()
+                    .flex_shrink_0()
+                    .text_color(rgb(TEXT))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(title),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .whitespace_nowrap()
+                    .text_color(rgb(DIM))
+                    .child(facts),
+            )
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_color(rgb(DIM))
+                    .text_size(px(11.))
+                    .child(meta),
+            )
+            .child(
+                small_button("panel-rescan", "Обновить").on_click(cx.listener(
+                    move |this, _: &ClickEvent, _, cx| {
+                        this.start_scan(root.clone(), cx);
+                        cx.notify();
+                    },
+                )),
             );
 
         let disk = mount.map(|m| {
@@ -721,10 +859,10 @@ impl FilesWindow {
 
     fn summary(&self, a: &Analysis, node: NodeId) -> Rc<Summary> {
         let key = (Arc::as_ptr(&a.tree) as usize, self.panel.generation, node);
-        if let Some((k, s)) = self.panel.summary.borrow().as_ref() {
-            if *k == key {
-                return s.clone();
-            }
+        if let Some((k, s)) = self.panel.summary.borrow().as_ref()
+            && *k == key
+        {
+            return s.clone();
         }
         let s = Rc::new(analysis::summarize(&a.tree, node, TOP_N));
         *self.panel.summary.borrow_mut() = Some((key, s.clone()));
@@ -737,14 +875,30 @@ impl FilesWindow {
         let generation = self.panel.generation;
         let hovered = self.panel.hovered.as_ref().map(|c| c.rect);
         let mut marked: Vec<NodeId> = self.panel.picked.into_iter().collect();
-        marked.extend(self.selected_rows().iter().filter_map(|&i| tree.find(&self.rows[i].entry.path)));
+        marked.extend(
+            self.selected_rows()
+                .iter()
+                .filter_map(|&i| tree.find(&self.rows[i].entry.path)),
+        );
 
         let map = canvas(
             |_, _, _| {},
             move |bounds, _, window, cx| {
-                window.paint_quad(quad(bounds, px(0.), rgb(MAP_BG), px(0.), rgb(MAP_BG), Default::default()));
+                window.paint_quad(quad(
+                    bounds,
+                    px(0.),
+                    rgb(MAP_BG),
+                    px(0.),
+                    rgb(MAP_BG),
+                    Default::default(),
+                ));
                 let b = to_rect(bounds);
-                let key = (Arc::as_ptr(&tree) as usize, generation, node, [b.x as i32, b.y as i32, b.w as i32, b.h as i32]);
+                let key = (
+                    Arc::as_ptr(&tree) as usize,
+                    generation,
+                    node,
+                    [b.x as i32, b.y as i32, b.w as i32, b.h as i32],
+                );
                 let mut cache = cache.borrow_mut();
                 if cache.key != Some(key) {
                     cache.cells = layout::layout(&tree, node, b.inset(1.0));
@@ -779,9 +933,15 @@ impl FilesWindow {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, ev: &MouseDownEvent, _, cx| {
-                    let Some(cell) = this.cell_at(ev.position) else { return };
-                    let CellKind::Node(id) = cell.kind else { return };
-                    let Some(path) = this.map_tree().map(|t| t.path(id)) else { return };
+                    let Some(cell) = this.cell_at(ev.position) else {
+                        return;
+                    };
+                    let CellKind::Node(id) = cell.kind else {
+                        return;
+                    };
+                    let Some(path) = this.map_tree().map(|t| t.path(id)) else {
+                        return;
+                    };
                     let is_dir = this.map_tree().is_some_and(|t| t.node(id).is_dir);
                     if ev.click_count >= 2 {
                         // Двойной щелчок: папку открыть, файл показать в списке.
@@ -817,7 +977,14 @@ impl FilesWindow {
     fn render_side(&self, a: &Analysis, s: &Summary, cx: &mut Context<Self>) -> AnyElement {
         let tree = &a.tree;
         let total = s.size.max(1) as f64;
-        let heading = |t: &'static str| div().pt_2().pb_1().text_color(rgb(DIM)).text_size(px(11.)).child(t);
+        let heading = |t: &'static str| {
+            div()
+                .pt_2()
+                .pb_1()
+                .text_color(rgb(DIM))
+                .text_size(px(11.))
+                .child(t)
+        };
         let mut col = div()
             .id("panel-side")
             .w(px(SIDE_W))
@@ -830,28 +997,67 @@ impl FilesWindow {
             .child(heading("Типы файлов"));
         for t in s.types.iter().take(TOP_N) {
             let ext = &tree.types[t.kind as usize].ext;
-            let label = if ext.is_empty() { "без расширения".to_string() } else { format!(".{ext}") };
+            let label = if ext.is_empty() {
+                "без расширения".to_string()
+            } else {
+                format!(".{ext}")
+            };
             col = col.child(
                 div()
                     .flex()
                     .items_center()
                     .gap_2()
                     .h(px(22.))
-                    .child(div().size(px(10.)).flex_shrink_0().rounded_sm().bg(type_color(Some(t.kind))))
-                    .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(label))
-                    .child(div().w(px(46.)).flex().justify_end().text_color(rgb(DIM)).child(format!("{:.0}%", t.size as f64 / total * 100.0)))
-                    .child(div().w(px(72.)).flex().justify_end().child(human_size(t.size))),
+                    .child(
+                        div()
+                            .size(px(10.))
+                            .flex_shrink_0()
+                            .rounded_sm()
+                            .bg(type_color(Some(t.kind))),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .whitespace_nowrap()
+                            .child(label),
+                    )
+                    .child(
+                        div()
+                            .w(px(46.))
+                            .flex()
+                            .justify_end()
+                            .text_color(rgb(DIM))
+                            .child(format!("{:.0}%", t.size as f64 / total * 100.0)),
+                    )
+                    .child(
+                        div()
+                            .w(px(72.))
+                            .flex()
+                            .justify_end()
+                            .child(human_size(t.size)),
+                    ),
             );
         }
         if s.types.len() > TOP_N {
-            col = col.child(div().text_color(rgb(DIM)).child(format!("и ещё {} типов", s.types.len() - TOP_N)));
+            col = col.child(
+                div()
+                    .text_color(rgb(DIM))
+                    .child(format!("и ещё {} типов", s.types.len() - TOP_N)),
+            );
         }
 
         col = col.child(heading("Самые крупные файлы"));
         for (i, &id) in s.largest.iter().enumerate() {
             let n = tree.node(id);
             let path = tree.path(id);
-            let where_ = path.parent().and_then(|p| p.strip_prefix(analysis::root_path(tree)).ok()).map(|p| p.display().to_string()).unwrap_or_default();
+            let where_ = path
+                .parent()
+                .and_then(|p| p.strip_prefix(analysis::root_path(tree)).ok())
+                .map(|p| p.display().to_string())
+                .unwrap_or_default();
             col = col.child(
                 div()
                     .id(("largest", i))
@@ -863,15 +1069,29 @@ impl FilesWindow {
                     .rounded_sm()
                     .cursor_pointer()
                     .hover(|st| st.bg(rgb(BORDER)))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.reveal_path(path.clone(), cx)))
-                    .child(div().size(px(10.)).flex_shrink_0().rounded_sm().bg(type_color(n.kind)))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.reveal_path(path.clone(), cx)
+                    }))
+                    .child(
+                        div()
+                            .size(px(10.))
+                            .flex_shrink_0()
+                            .rounded_sm()
+                            .bg(type_color(n.kind)),
+                    )
                     .child(
                         div()
                             .flex()
                             .flex_col()
                             .flex_1()
                             .min_w_0()
-                            .child(div().overflow_hidden().text_ellipsis().whitespace_nowrap().child(n.name.to_string()))
+                            .child(
+                                div()
+                                    .overflow_hidden()
+                                    .text_ellipsis()
+                                    .whitespace_nowrap()
+                                    .child(n.name.to_string()),
+                            )
                             .when(!where_.is_empty(), |d| {
                                 d.child(
                                     div()
@@ -884,7 +1104,14 @@ impl FilesWindow {
                                 )
                             }),
                     )
-                    .child(div().w(px(72.)).flex_shrink_0().flex().justify_end().child(human_size(n.size))),
+                    .child(
+                        div()
+                            .w(px(72.))
+                            .flex_shrink_0()
+                            .flex()
+                            .justify_end()
+                            .child(human_size(n.size)),
+                    ),
             );
         }
         col.into_any_element()
@@ -897,10 +1124,17 @@ impl FilesWindow {
         let meta = std::fs::metadata(&e.path).ok().or_else(|| lmeta.clone());
 
         let preview: AnyElement = if e.mime.starts_with("image/") && !e.broken {
-            img(e.path.clone()).size_full().object_fit(ObjectFit::Contain).into_any_element()
+            img(e.path.clone())
+                .size_full()
+                .object_fit(ObjectFit::Contain)
+                .into_any_element()
         } else if let Some((p, Some(text))) = &self.panel.preview {
             if *p == e.path {
-                let lines: Vec<String> = text.lines().take(300).map(|l| l.replace('\t', "    ")).collect();
+                let lines: Vec<String> = text
+                    .lines()
+                    .take(300)
+                    .map(|l| l.replace('\t', "    "))
+                    .collect();
                 div()
                     .id("preview-text")
                     .size_full()
@@ -910,7 +1144,11 @@ impl FilesWindow {
                     .rounded_md()
                     .font_family("monospace")
                     .text_size(px(12.))
-                    .children(lines.into_iter().map(|l| div().whitespace_nowrap().child(if l.is_empty() { " ".into() } else { l })))
+                    .children(lines.into_iter().map(|l| {
+                        div()
+                            .whitespace_nowrap()
+                            .child(if l.is_empty() { " ".into() } else { l })
+                    }))
                     .into_any_element()
             } else {
                 big_icon(row.icon.clone())
@@ -919,24 +1157,54 @@ impl FilesWindow {
             big_icon(row.icon.clone())
         };
 
-        let mut props: Vec<(&str, String)> = vec![("Имя", e.name.clone()), ("Тип", format!("{}  ({})", row.kind, e.mime))];
+        let mut props: Vec<(&str, String)> = vec![
+            ("Имя", e.name.clone()),
+            ("Тип", format!("{}  ({})", row.kind, e.mime)),
+        ];
         if let Some(m) = &meta {
             use std::os::unix::fs::MetadataExt;
-            props.push(("Размер", format!("{} ({} байт)", human_size(m.len()), group_digits(m.len()))));
+            props.push((
+                "Размер",
+                format!("{} ({} байт)", human_size(m.len()), group_digits(m.len())),
+            ));
             props.push(("На диске", human_size(m.blocks() * 512)));
-            props.push(("Где", e.path.parent().map(|p| p.display().to_string()).unwrap_or_default()));
+            props.push((
+                "Где",
+                e.path
+                    .parent()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default(),
+            ));
             props.push(("Изменён", ops::format_mtime(m)));
             if let Ok(acc) = m.accessed() {
-                let secs = acc.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+                let secs = acc
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs() as i64)
+                    .unwrap_or(0);
                 let now = unsafe { libc::time(std::ptr::null_mut()) } as i64;
                 props.push(("Открыт", dir::format_date(secs, now)));
             }
-            props.push(("Права", format!("{}  ({:o})", dir::mode_string(m.mode()), m.mode() & 0o7777)));
-            props.push(("Владелец", format!("{} : {}", dir::user_name(m.uid()), dir::group_name(m.gid()))));
+            props.push((
+                "Права",
+                format!("{}  ({:o})", dir::mode_string(m.mode()), m.mode() & 0o7777),
+            ));
+            props.push((
+                "Владелец",
+                format!("{} : {}", dir::user_name(m.uid()), dir::group_name(m.gid())),
+            ));
         }
         if e.is_symlink {
-            let t = std::fs::read_link(&e.path).map(|t| t.display().to_string()).unwrap_or_default();
-            props.push(("Ссылка на", if e.broken { format!("{t} (не существует)") } else { t }));
+            let t = std::fs::read_link(&e.path)
+                .map(|t| t.display().to_string())
+                .unwrap_or_default();
+            props.push((
+                "Ссылка на",
+                if e.broken {
+                    format!("{t} (не существует)")
+                } else {
+                    t
+                },
+            ));
         }
 
         let perms = lmeta.as_ref().filter(|_| !e.is_symlink).map(|m| {
@@ -954,15 +1222,39 @@ impl FilesWindow {
                 div()
                     .flex()
                     .gap_3()
-                    .child(div().w(px(90.)).flex_shrink_0().text_color(rgb(DIM)).child(k))
-                    .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(v))
+                    .child(
+                        div()
+                            .w(px(90.))
+                            .flex_shrink_0()
+                            .text_color(rgb(DIM))
+                            .child(k),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .whitespace_nowrap()
+                            .child(v),
+                    )
             }))
             .children(perms);
 
         div()
             .size_full()
             .flex()
-            .child(div().w(gpui::relative(0.42)).max_w(px(560.)).h_full().p_3().flex().items_center().justify_center().child(preview))
+            .child(
+                div()
+                    .w(gpui::relative(0.42))
+                    .max_w(px(560.))
+                    .h_full()
+                    .p_3()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(preview),
+            )
             .child(grid)
             .into_any_element()
     }
@@ -974,7 +1266,11 @@ impl FilesWindow {
             "В корзине {} ({} — папки посчитаны без содержимого){}",
             items_label(self.rows.len() as u64),
             human_size(size),
-            if dirs > 0 { format!(", папок: {dirs}") } else { String::new() }
+            if dirs > 0 {
+                format!(", папок: {dirs}")
+            } else {
+                String::new()
+            }
         ))
     }
 }
@@ -997,18 +1293,34 @@ fn unix_now() -> i64 {
 
 /// Права как в свойствах Thunar: владелец, группа, остальные × чтение, запись, выполнение.
 /// Менять можно только свой файл (иначе chmod всё равно откажет) — тогда сетка просто показывает.
-fn permissions_grid(path: PathBuf, mode: u32, owner: u32, cx: &mut Context<FilesWindow>) -> AnyElement {
+fn permissions_grid(
+    path: PathBuf,
+    mode: u32,
+    owner: u32,
+    cx: &mut Context<FilesWindow>,
+) -> AnyElement {
     let mine = owner == unsafe { libc::getuid() } || unsafe { libc::getuid() } == 0;
     let mut grid = div().flex().flex_col().gap_1().pt_2().child(
         div()
             .flex()
             .gap_3()
             .text_color(rgb(DIM))
-            .child(div().w(px(90.)).child(if mine { "Права" } else { "Права (только чтение)" }))
+            .child(div().w(px(90.)).child(if mine {
+                "Права"
+            } else {
+                "Права (только чтение)"
+            }))
             .children(["чтение", "запись", "запуск"].map(|h| div().w(px(64.)).child(h))),
     );
-    for (row, (label, shift)) in [("владелец", 6u32), ("группа", 3), ("остальные", 0)].into_iter().enumerate() {
-        let mut line = div().flex().gap_3().items_center().child(div().w(px(90.)).text_color(rgb(DIM)).child(label));
+    for (row, (label, shift)) in [("владелец", 6u32), ("группа", 3), ("остальные", 0)]
+        .into_iter()
+        .enumerate()
+    {
+        let mut line = div()
+            .flex()
+            .gap_3()
+            .items_center()
+            .child(div().w(px(90.)).text_color(rgb(DIM)).child(label));
         for (col, bit) in [4u32, 2, 1].into_iter().enumerate() {
             let mask = bit << shift;
             let on = mode & mask != 0;
@@ -1026,14 +1338,21 @@ fn permissions_grid(path: PathBuf, mode: u32, owner: u32, cx: &mut Context<Files
                         .border_color(rgb(if on { ACCENT } else { DIM }))
                         .when(on, |d| d.bg(rgb(ACCENT)).text_color(rgb(BG)).child("✓"))
                         .when(mine, |d| {
-                            d.cursor_pointer().on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                let new = (mode ^ mask) & 0o7777;
-                                match std::fs::set_permissions(&p, std::os::unix::fs::PermissionsExt::from_mode(new)) {
-                                    // Список перечитается сам (inotify), панель — при отрисовке.
-                                    Ok(()) => cx.notify(),
-                                    Err(e) => this.notice(format!("Права не изменены: {e}"), cx),
-                                }
-                            }))
+                            d.cursor_pointer().on_click(cx.listener(
+                                move |this, _: &ClickEvent, _, cx| {
+                                    let new = (mode ^ mask) & 0o7777;
+                                    match std::fs::set_permissions(
+                                        &p,
+                                        std::os::unix::fs::PermissionsExt::from_mode(new),
+                                    ) {
+                                        // Список перечитается сам (inotify), панель — при отрисовке.
+                                        Ok(()) => cx.notify(),
+                                        Err(e) => {
+                                            this.notice(format!("Права не изменены: {e}"), cx)
+                                        }
+                                    }
+                                },
+                            ))
                         }),
                 ),
             );
@@ -1069,14 +1388,21 @@ fn is_texty(mime: &str) -> bool {
 fn read_head(path: &Path) -> String {
     use std::io::Read;
     let mut buf = vec![0u8; PREVIEW_BYTES];
-    let n = std::fs::File::open(path).and_then(|mut f| f.read(&mut buf)).unwrap_or(0);
+    let n = std::fs::File::open(path)
+        .and_then(|mut f| f.read(&mut buf))
+        .unwrap_or(0);
     buf.truncate(n);
     String::from_utf8_lossy(&buf).into_owned()
 }
 
 fn describe_node(tree: &Tree, id: NodeId) -> String {
     let n = tree.node(id);
-    let mut s = format!("{}  ·  {}  ·  {:.1}% от папки", tree.path(id).display(), human_size(n.size), tree.share_of_parent(id) * 100.0);
+    let mut s = format!(
+        "{}  ·  {}  ·  {:.1}% от папки",
+        tree.path(id).display(),
+        human_size(n.size),
+        tree.share_of_parent(id) * 100.0
+    );
     if n.is_dir {
         s.push_str(&format!("  ·  {} файлов", n.files));
     }
@@ -1088,7 +1414,7 @@ fn group_digits(n: u64) -> String {
     let s = n.to_string();
     let mut out = String::new();
     for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
             out.push(' ');
         }
         out.push(c);
@@ -1130,11 +1456,27 @@ fn usage(used: f32) -> impl IntoElement {
         .h(px(6.))
         .rounded_sm()
         .bg(rgb(BORDER))
-        .child(div().absolute().top_0().left_0().h_full().rounded_sm().bg(color).w(gpui::relative(used.clamp(0.0, 1.0))))
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .h_full()
+                .rounded_sm()
+                .bg(color)
+                .w(gpui::relative(used.clamp(0.0, 1.0))),
+        )
 }
 
 fn placeholder(text: &str) -> AnyElement {
-    div().size_full().flex().items_center().justify_center().text_color(rgb(DIM)).child(text.to_string()).into_any_element()
+    div()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_color(rgb(DIM))
+        .child(text.to_string())
+        .into_any_element()
 }
 
 /// Свой цвет у каждого типа файлов, как в WizTree. Оттенки идут по золотому сечению,
@@ -1151,14 +1493,29 @@ fn type_color(kind: Option<u16>) -> Hsla {
 }
 
 fn to_rect(b: Bounds<Pixels>) -> Rect {
-    Rect::new(f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height))
+    Rect::new(
+        f32::from(b.origin.x),
+        f32::from(b.origin.y),
+        f32::from(b.size.width),
+        f32::from(b.size.height),
+    )
 }
 
 fn to_bounds(r: Rect) -> Bounds<Pixels> {
-    Bounds { origin: point(px(r.x), px(r.y)), size: size(px(r.w), px(r.h)) }
+    Bounds {
+        origin: point(px(r.x), px(r.y)),
+        size: size(px(r.w), px(r.h)),
+    }
 }
 
-fn paint_cell(tree: &Tree, cell: &Cell, marked: &[NodeId], hovered: Option<Rect>, window: &mut Window, cx: &mut App) {
+fn paint_cell(
+    tree: &Tree,
+    cell: &Cell,
+    marked: &[NodeId],
+    hovered: Option<Rect>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let r = cell.rect;
     let is_hover = hovered == Some(r);
     let is_marked = matches!(cell.kind, CellKind::Node(id) if marked.contains(&id));
@@ -1168,32 +1525,76 @@ fn paint_cell(tree: &Tree, cell: &Cell, marked: &[NodeId], hovered: Option<Rect>
         CellKind::Node(id) => {
             let n = tree.node(id);
             let suffix = if n.is_dir { "/" } else { "" };
-            (format!("{}{} ({})", n.name, suffix, human_size(n.size)), n.is_dir)
+            (
+                format!("{}{} ({})", n.name, suffix, human_size(n.size)),
+                n.is_dir,
+            )
         }
-        CellKind::Others { count, size, .. } => (format!("ещё {count} ({})", human_size(size)), false),
+        CellKind::Others { count, size, .. } => {
+            (format!("ещё {count} ({})", human_size(size)), false)
+        }
     };
 
     if is_dir {
         // Папка: тонкая рамка и подпись, цвет дают файлы внутри.
         let header = hsla(0.0, 0.0, 1.0, if is_hover { 0.10 } else { 0.04 });
-        window.paint_quad(quad(to_bounds(r), px(0.), header, px(1.), outline, Default::default()));
+        window.paint_quad(quad(
+            to_bounds(r),
+            px(0.),
+            header,
+            px(1.),
+            outline,
+            Default::default(),
+        ));
     } else {
         // Файл: «подушка» — градиент от светлого верхнего левого угла к тёмному нижнему правому.
         let base = match cell.kind {
             CellKind::Node(id) => type_color(tree.node(id).kind),
             CellKind::Others { .. } => hsla(0.0, 0.0, 0.35, 1.0),
         };
-        let base = if is_hover { base.blend(hsla(0.0, 0.0, 1.0, 0.25)) } else { base };
-        let light = Hsla { l: (base.l + 0.16).min(0.92), ..base };
-        let dark = Hsla { l: (base.l - 0.20).max(0.05), ..base };
-        let fill = linear_gradient(135., linear_color_stop(light, 0.0), linear_color_stop(dark, 1.0));
-        window.paint_quad(quad(to_bounds(r), px(0.), fill, px(1.), outline, Default::default()));
+        let base = if is_hover {
+            base.blend(hsla(0.0, 0.0, 1.0, 0.25))
+        } else {
+            base
+        };
+        let light = Hsla {
+            l: (base.l + 0.16).min(0.92),
+            ..base
+        };
+        let dark = Hsla {
+            l: (base.l - 0.20).max(0.05),
+            ..base
+        };
+        let fill = linear_gradient(
+            135.,
+            linear_color_stop(light, 0.0),
+            linear_color_stop(dark, 1.0),
+        );
+        window.paint_quad(quad(
+            to_bounds(r),
+            px(0.),
+            fill,
+            px(1.),
+            outline,
+            Default::default(),
+        ));
     }
     if is_marked {
-        window.paint_quad(quad(to_bounds(r), px(0.), hsla(0.0, 0.0, 0.0, 0.0), px(2.), rgb(0xffffff), Default::default()));
+        window.paint_quad(quad(
+            to_bounds(r),
+            px(0.),
+            hsla(0.0, 0.0, 0.0, 0.0),
+            px(2.),
+            rgb(0xffffff),
+            Default::default(),
+        ));
     }
 
-    let show = if is_dir { r.h > 40.0 && r.w > 50.0 } else { r.w > 40.0 && r.h > 15.0 };
+    let show = if is_dir {
+        r.h > 40.0 && r.w > 50.0
+    } else {
+        r.w > 40.0 && r.h > 15.0
+    };
     if !show {
         return;
     }
@@ -1202,9 +1603,22 @@ fn paint_cell(tree: &Tree, cell: &Cell, marked: &[NodeId], hovered: Option<Rect>
     if text.is_empty() {
         return;
     }
-    let color: Hsla = if is_dir { rgb(0xe6e9f5).into() } else { hsla(0.0, 0.0, 0.05, 0.9) };
-    let run = TextRun { len: text.len(), font: window.text_style().font(), color, background_color: None, underline: None, strikethrough: None };
-    let line = window.text_system().shape_line(text.into(), px(11.), &[run], None);
+    let color: Hsla = if is_dir {
+        rgb(0xe6e9f5).into()
+    } else {
+        hsla(0.0, 0.0, 0.05, 0.9)
+    };
+    let run = TextRun {
+        len: text.len(),
+        font: window.text_style().font(),
+        color,
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let line = window
+        .text_system()
+        .shape_line(text.into(), px(11.), &[run], None);
     let clip = to_bounds(r.inset(1.0));
     window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
         let _ = line.paint(point(px(r.x + 3.0), px(r.y)), px(HEADER_H), window, cx);
@@ -1231,7 +1645,11 @@ mod tests {
     fn helpers() {
         assert_eq!(group_digits(1234567), "1 234 567");
         assert_eq!(group_digits(999), "999");
-        assert!(is_texty("text/x-rust") && is_texty("application/x-shellscript") && !is_texty("image/png"));
+        assert!(
+            is_texty("text/x-rust")
+                && is_texty("application/x-shellscript")
+                && !is_texty("image/png")
+        );
         assert_eq!(truncate("абвгдеж", 5), "абвг…");
     }
 }

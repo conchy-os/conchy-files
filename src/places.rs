@@ -19,16 +19,23 @@ pub struct Place {
 }
 
 pub fn home() -> PathBuf {
-    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| "/".into())
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| "/".into())
 }
 
 fn config_dir() -> PathBuf {
-    std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home().join(".config"))
+    std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| home().join(".config"))
 }
 
 /// Папки из `~/.config/user-dirs.dirs`: (ключ без `XDG_`/`_DIR`, путь).
 pub fn user_dirs() -> Vec<(String, PathBuf)> {
-    let Ok(s) = fs::read_to_string(config_dir().join("user-dirs.dirs")) else { return Vec::new() };
+    let Ok(s) = fs::read_to_string(config_dir().join("user-dirs.dirs")) else {
+        return Vec::new();
+    };
     parse_user_dirs(&s, &home())
 }
 
@@ -37,7 +44,11 @@ fn parse_user_dirs(s: &str, home: &Path) -> Vec<(String, PathBuf)> {
         .filter(|l| !l.trim_start().starts_with('#'))
         .filter_map(|l| {
             let (k, v) = l.split_once('=')?;
-            let key = k.trim().strip_prefix("XDG_")?.strip_suffix("_DIR")?.to_string();
+            let key = k
+                .trim()
+                .strip_prefix("XDG_")?
+                .strip_suffix("_DIR")?
+                .to_string();
             let v = v.trim().trim_matches('"');
             let path = match v.strip_prefix("$HOME") {
                 Some(rest) => home.join(rest.trim_start_matches('/')),
@@ -51,7 +62,9 @@ fn parse_user_dirs(s: &str, home: &Path) -> Vec<(String, PathBuf)> {
 
 /// Закладки GTK (`~/.config/gtk-3.0/bookmarks`) — те же, что у Thunar и Nautilus.
 pub fn bookmarks() -> Vec<Place> {
-    let Ok(s) = fs::read_to_string(config_dir().join("gtk-3.0/bookmarks")) else { return Vec::new() };
+    let Ok(s) = fs::read_to_string(config_dir().join("gtk-3.0/bookmarks")) else {
+        return Vec::new();
+    };
     parse_bookmarks(&s)
 }
 
@@ -62,9 +75,18 @@ fn parse_bookmarks(s: &str) -> Vec<Place> {
                 Some((u, n)) => (u, Some(n.trim().to_string())),
                 None => (l.trim(), None),
             };
-            let path = PathBuf::from(String::from_utf8_lossy(&crate::percent_decode(uri.strip_prefix("file://")?)).into_owned());
-            let name = label.filter(|n| !n.is_empty()).unwrap_or_else(|| display_name(&path));
-            Some(Place { name, icon: folder_icon(&path), target: Target::Dir(path) })
+            let path = PathBuf::from(
+                String::from_utf8_lossy(&crate::percent_decode(uri.strip_prefix("file://")?))
+                    .into_owned(),
+            );
+            let name = label
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| display_name(&path));
+            Some(Place {
+                name,
+                icon: folder_icon(&path),
+                target: Target::Dir(path),
+            })
         })
         .collect()
 }
@@ -74,18 +96,38 @@ fn parse_bookmarks(s: &str) -> Vec<Place> {
 pub fn places() -> Vec<Place> {
     let home = home();
     let dirs = user_dirs();
-    let get = |k: &str| dirs.iter().find(|(key, _)| key == k).map(|(_, p)| p.clone());
-    let mut v = vec![Place { name: display_name(&home), target: Target::Dir(home.clone()), icon: "user-home".into() }];
+    let get = |k: &str| {
+        dirs.iter()
+            .find(|(key, _)| key == k)
+            .map(|(_, p)| p.clone())
+    };
+    let mut v = vec![Place {
+        name: display_name(&home),
+        target: Target::Dir(home.clone()),
+        icon: "user-home".into(),
+    }];
     if let Some(d) = get("DESKTOP").filter(|d| d.is_dir()) {
-        v.push(Place { name: "Рабочий стол".into(), target: Target::Dir(d), icon: "user-desktop".into() });
+        v.push(Place {
+            name: "Рабочий стол".into(),
+            target: Target::Dir(d),
+            icon: "user-desktop".into(),
+        });
     }
-    v.push(Place { name: "Корзина".into(), target: Target::Trash, icon: "user-trash".into() });
+    v.push(Place {
+        name: "Корзина".into(),
+        target: Target::Trash,
+        icon: "user-trash".into(),
+    });
     let marks = bookmarks();
     if marks.is_empty() {
         // Закладок нет — показываем стандартные папки, как xdg-user-dirs-gtk делает при первом входе.
         for k in ["DOCUMENTS", "DOWNLOAD", "MUSIC", "PICTURES", "VIDEOS"] {
             if let Some(d) = get(k).filter(|d| d.is_dir()) {
-                v.push(Place { name: display_name(&d), icon: folder_icon(&d), target: Target::Dir(d) });
+                v.push(Place {
+                    name: display_name(&d),
+                    icon: folder_icon(&d),
+                    target: Target::Dir(d),
+                });
             }
         }
     } else {
@@ -99,23 +141,29 @@ pub fn folder_icon(path: &Path) -> String {
     if path == home() {
         return "user-home".into();
     }
-    let icon = user_dirs().into_iter().find(|(_, p)| p == path).map(|(k, _)| match k.as_str() {
-        "DESKTOP" => "user-desktop",
-        "DOWNLOAD" => "folder-download",
-        "DOCUMENTS" => "folder-documents",
-        "MUSIC" => "folder-music",
-        "PICTURES" => "folder-pictures",
-        "VIDEOS" => "folder-videos",
-        "TEMPLATES" => "folder-templates",
-        "PUBLICSHARE" => "folder-publicshare",
-        "PROJECTS" => "folder-projects",
-        _ => "folder",
-    });
+    let icon = user_dirs()
+        .into_iter()
+        .find(|(_, p)| p == path)
+        .map(|(k, _)| match k.as_str() {
+            "DESKTOP" => "user-desktop",
+            "DOWNLOAD" => "folder-download",
+            "DOCUMENTS" => "folder-documents",
+            "MUSIC" => "folder-music",
+            "PICTURES" => "folder-pictures",
+            "VIDEOS" => "folder-videos",
+            "TEMPLATES" => "folder-templates",
+            "PUBLICSHARE" => "folder-publicshare",
+            "PROJECTS" => "folder-projects",
+            _ => "folder",
+        });
     icon.unwrap_or("folder").into()
 }
 
 pub fn display_name(p: &Path) -> String {
-    p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned())
+    p.file_name().map_or_else(
+        || p.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    )
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -131,18 +179,28 @@ pub struct Mount {
 
 impl Mount {
     pub fn used_fraction(&self) -> f32 {
-        if self.total == 0 { 0.0 } else { (1.0 - self.free as f64 / self.total as f64) as f32 }
+        if self.total == 0 {
+            0.0
+        } else {
+            (1.0 - self.free as f64 / self.total as f64) as f32
+        }
     }
 
     pub fn icon(&self) -> &'static str {
-        if self.removable { "drive-removable-media" } else { "drive-harddisk" }
+        if self.removable {
+            "drive-removable-media"
+        } else {
+            "drive-harddisk"
+        }
     }
 }
 
 /// «Устройства»: первой идёт «Файловая система» (корень), затем разделы по правилу GIO —
 /// устройства `/dev/*`, смонтированные в `/media`, `/run/media`, `/mnt` или внутри домашней папки.
 pub fn mounts() -> Vec<Mount> {
-    let Ok(s) = fs::read_to_string("/proc/self/mountinfo") else { return Vec::new() };
+    let Ok(s) = fs::read_to_string("/proc/self/mountinfo") else {
+        return Vec::new();
+    };
     let home = home();
     let mut out: Vec<Mount> = Vec::new();
     let all = parse_mountinfo(&s);
@@ -162,7 +220,9 @@ pub fn mounts() -> Vec<Mount> {
     for m in all {
         let mp = &m.1;
         let visible = m.0.starts_with("/dev/")
-            && (mp.starts_with("/media/") || mp.starts_with("/run/media/") || mp.starts_with("/mnt/")
+            && (mp.starts_with("/media/")
+                || mp.starts_with("/run/media/")
+                || mp.starts_with("/mnt/")
                 || (mp.starts_with(&home) && *mp != home));
         // btrfs и bind-монтирования дают одно устройство несколько раз — берём первое.
         if !visible || out.iter().any(|o| o.device == m.0) {
@@ -213,7 +273,10 @@ fn unescape_octal(s: &str) -> String {
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
     while i < b.len() {
-        if b[i] == b'\\' && i + 3 < b.len() &&b[i + 1..i + 4].iter().all(|c| (b'0'..=b'7').contains(c)) {
+        if b[i] == b'\\'
+            && i + 3 < b.len()
+            && b[i + 1..i + 4].iter().all(|c| (b'0'..=b'7').contains(c))
+        {
             out.push((b[i + 1] - b'0') * 64 + (b[i + 2] - b'0') * 8 + (b[i + 3] - b'0'));
             i += 4;
         } else {
@@ -226,12 +289,19 @@ fn unescape_octal(s: &str) -> String {
 
 /// Съёмное ли устройство: `/sys/block/<диск>/removable` или USB в пути устройства.
 fn is_removable(dev: &str) -> bool {
-    let Ok(real) = fs::canonicalize(dev) else { return false };
-    let Some(name) = real.file_name().and_then(|n| n.to_str()) else { return false };
+    let Ok(real) = fs::canonicalize(dev) else {
+        return false;
+    };
+    let Some(name) = real.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
     let sys = PathBuf::from("/sys/class/block").join(name);
     let disk = match fs::read_link(&sys) {
         // Для раздела (`sda1`) родитель в sysfs — сам диск (`sda`).
-        Ok(link) if sys.join("partition").exists() => link.parent().and_then(|p| p.file_name()).map(|n| n.to_owned()),
+        Ok(link) if sys.join("partition").exists() => link
+            .parent()
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_owned()),
         Ok(_) => Some(name.into()),
         Err(_) => None,
     };
@@ -265,12 +335,17 @@ mod tests {
             "# c\nXDG_DESKTOP_DIR=\"$HOME/Рабочий стол\"\nXDG_DOWNLOAD_DIR=\"/data/dl\"\nXDG_MUSIC_DIR=\"$HOME/\"\n",
             home,
         );
-        assert_eq!(dirs, vec![
-            ("DESKTOP".into(), PathBuf::from("/home/u/Рабочий стол")),
-            ("DOWNLOAD".into(), PathBuf::from("/data/dl")),
-        ]);
+        assert_eq!(
+            dirs,
+            vec![
+                ("DESKTOP".into(), PathBuf::from("/home/u/Рабочий стол")),
+                ("DOWNLOAD".into(), PathBuf::from("/data/dl")),
+            ]
+        );
 
-        let b = parse_bookmarks("file:///home/u/%D0%9F%D1%80%D0%BE%D0%B5%D0%BA%D1%82%D1%8B\nfile:///srv/x Сервер\nsftp://host/\n");
+        let b = parse_bookmarks(
+            "file:///home/u/%D0%9F%D1%80%D0%BE%D0%B5%D0%BA%D1%82%D1%8B\nfile:///srv/x Сервер\nsftp://host/\n",
+        );
         assert_eq!(b.len(), 2);
         assert_eq!(b[0].name, "Проекты");
         assert_eq!(b[1].name, "Сервер");
@@ -282,7 +357,14 @@ mod tests {
         let s = "36 35 0:31 / / rw - btrfs /dev/nvme0n1p2 rw\n\
                  90 36 8:17 / /run/media/u/My\\040Disk rw,nosuid - exfat /dev/sdb1 rw\n";
         let m = parse_mountinfo(s);
-        assert_eq!(m[1], ("/dev/sdb1".into(), PathBuf::from("/run/media/u/My Disk"), "exfat".into()));
+        assert_eq!(
+            m[1],
+            (
+                "/dev/sdb1".into(),
+                PathBuf::from("/run/media/u/My Disk"),
+                "exfat".into()
+            )
+        );
         assert!(statvfs(Path::new("/")).is_some_and(|(t, _)| t > 0));
     }
 }

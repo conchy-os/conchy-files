@@ -6,7 +6,9 @@ use conchy_files::model::{Tree, human_size};
 fn main() {
     let dir = DiskCache::default_dir();
     println!("{}", dir.display());
-    let Ok(rd) = std::fs::read_dir(&dir) else { return println!("  пусто") };
+    let Ok(rd) = std::fs::read_dir(&dir) else {
+        return println!("  пусто");
+    };
     for e in rd.flatten() {
         let len = e.metadata().map(|m| m.len()).unwrap_or(0);
         let name = e.file_name().to_string_lossy().into_owned();

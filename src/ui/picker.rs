@@ -8,11 +8,16 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use conchy_files::dir::Entry;
-use conchy_files::pick::{self as logic, Choice, ChoiceSelection, Filter, FilePickRequest, FilePickResult};
+use conchy_files::pick::{
+    self as logic, Choice, ChoiceSelection, FilePickRequest, FilePickResult, Filter,
+};
 use conchy_files::{mime, places};
 use conchy_portal_proto::response;
 use futures::channel::oneshot;
-use gpui::{AnyElement, ClickEvent, Context, KeyDownEvent, MouseButton, MouseDownEvent, div, prelude::*, px, rgb};
+use gpui::{
+    AnyElement, ClickEvent, Context, KeyDownEvent, MouseButton, MouseDownEvent, div, prelude::*,
+    px, rgb,
+};
 
 use super::actions::Cmd;
 use super::dialogs::{ConfirmAction, Dialog, MenuItem};
@@ -47,7 +52,11 @@ pub(super) struct PickState {
 }
 
 impl PickState {
-    pub fn new(id: String, req: FilePickRequest, reply: oneshot::Sender<(u32, FilePickResult)>) -> Self {
+    pub fn new(
+        id: String,
+        req: FilePickRequest,
+        reply: oneshot::Sender<(u32, FilePickResult)>,
+    ) -> Self {
         let name = (req.kind == logic::KIND_SAVE).then(|| {
             let text = if !req.current_name.is_empty() {
                 req.current_name.clone()
@@ -67,7 +76,11 @@ impl PickState {
             .first()
             .and_then(|cf| req.filters.iter().position(|f| f == cf))
             .or_else(|| (!req.filters.is_empty()).then_some(0));
-        let choices = req.choices.iter().map(|c| (c.clone(), logic::choice_initial(c))).collect();
+        let choices = req
+            .choices
+            .iter()
+            .map(|c| (c.clone(), logic::choice_initial(c)))
+            .collect();
         Self {
             id,
             label: logic::accept_label(&req),
@@ -107,7 +120,12 @@ impl PickState {
 impl FilesWindow {
     /// Переводит окно в режим пикера. Стартовую папку надо выбрать до создания окна
     /// (см. [`logic::start_folder`]).
-    pub(super) fn enter_pick_mode(&mut self, mut state: PickState, window: &gpui::Window, cx: &mut Context<Self>) {
+    pub(super) fn enter_pick_mode(
+        &mut self,
+        mut state: PickState,
+        window: &gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
         state.window = Some(window.window_handle());
         self.pick = Some(state);
         self.rebuild_visible();
@@ -126,12 +144,17 @@ impl FilesWindow {
         if p.dirs_only() {
             return true;
         }
-        p.active_filter().is_some_and(|f| !logic::filter_matches(f, &e.name, &e.mime, mime::db()))
+        p.active_filter()
+            .is_some_and(|f| !logic::filter_matches(f, &e.name, &e.mime, mime::db()))
     }
 
     pub(super) fn pick_title(&self) -> Option<String> {
         let p = self.pick.as_ref()?;
-        Some(if p.req.title.is_empty() { p.label.clone() } else { p.req.title.clone() })
+        Some(if p.req.title.is_empty() {
+            p.label.clone()
+        } else {
+            p.req.title.clone()
+        })
     }
 
     /// Папка или файл по двойному щелчку / Enter. `true` — событие обработано.
@@ -158,7 +181,12 @@ impl FilesWindow {
         if rows.len() == 1 && self.rows[rows[0]].entry.is_dir {
             return self.open_row(rows[0], cx);
         }
-        if rows.len() == 1 && self.pick.as_ref().is_some_and(|p| p.req.kind == logic::KIND_SAVE) {
+        if rows.len() == 1
+            && self
+                .pick
+                .as_ref()
+                .is_some_and(|p| p.req.kind == logic::KIND_SAVE)
+        {
             let name = self.rows[rows[0]].entry.name.clone();
             self.pick_set_name(&name);
         }
@@ -167,7 +195,12 @@ impl FilesWindow {
 
     /// Щелчок по файлу в Save подставляет его имя в поле.
     pub(super) fn pick_clicked(&mut self, ix: usize) {
-        if self.pick.as_ref().is_some_and(|p| p.req.kind == logic::KIND_SAVE) && !self.rows[ix].entry.is_dir {
+        if self
+            .pick
+            .as_ref()
+            .is_some_and(|p| p.req.kind == logic::KIND_SAVE)
+            && !self.rows[ix].entry.is_dir
+        {
             let name = self.rows[ix].entry.name.clone();
             self.pick_set_name(&name);
         }
@@ -182,12 +215,16 @@ impl FilesWindow {
 
     /// Мультивыбор доступен, только если портал его разрешил.
     pub(super) fn pick_single_only(&self) -> bool {
-        self.pick.as_ref().is_some_and(|p| !(p.req.kind == logic::KIND_OPEN && p.req.multiple))
+        self.pick
+            .as_ref()
+            .is_some_and(|p| !(p.req.kind == logic::KIND_OPEN && p.req.multiple))
     }
 
     /// Клавиши при фокусе в поле имени.
     pub(super) fn on_pick_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
-        let Some(p) = &mut self.pick else { return false };
+        let Some(p) = &mut self.pick else {
+            return false;
+        };
         if !p.name_focus {
             return false;
         }
@@ -220,7 +257,9 @@ impl FilesWindow {
 
     /// Esc: закрыть выпадающий список, иначе отменить выбор.
     pub(super) fn pick_escape(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(p) = &mut self.pick else { return false };
+        let Some(p) = &mut self.pick else {
+            return false;
+        };
         if p.popup.take().is_none() {
             self.pick_cancel(cx);
         }
@@ -247,7 +286,9 @@ impl FilesWindow {
                     .files
                     .iter()
                     .map(|f| {
-                        let name = logic::path_from_bytes(f).file_name().map(|n| n.to_string_lossy().into_owned());
+                        let name = logic::path_from_bytes(f)
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned());
                         let name = name.unwrap_or_default();
                         folder.join(logic::unique_name(&folder, &name))
                     })
@@ -261,12 +302,26 @@ impl FilesWindow {
                     .filter(|&i| self.rows[i].entry.is_dir)
                     .map(|i| self.rows[i].entry.path.clone())
                     .collect();
-                let dirs = if dirs.is_empty() { self.current_dir().map(|d| vec![d.to_path_buf()]).unwrap_or_default() } else { dirs };
+                let dirs = if dirs.is_empty() {
+                    self.current_dir()
+                        .map(|d| vec![d.to_path_buf()])
+                        .unwrap_or_default()
+                } else {
+                    dirs
+                };
                 if dirs.is_empty() {
                     return self.notice("Выберите папку", cx);
                 }
                 let single = !p.req.multiple;
-                self.pick_finish(response::OK, if single { dirs.into_iter().take(1).collect() } else { dirs }, cx);
+                self.pick_finish(
+                    response::OK,
+                    if single {
+                        dirs.into_iter().take(1).collect()
+                    } else {
+                        dirs
+                    },
+                    cx,
+                );
             }
             _ => {
                 let files: Vec<PathBuf> = self
@@ -293,7 +348,12 @@ impl FilesWindow {
     }
 
     fn accept_save(&mut self, cx: &mut Context<Self>) {
-        let name = self.pick.as_ref().and_then(|p| p.name.as_ref()).map(|f| f.text.trim().to_string()).unwrap_or_default();
+        let name = self
+            .pick
+            .as_ref()
+            .and_then(|p| p.name.as_ref())
+            .map(|f| f.text.trim().to_string())
+            .unwrap_or_default();
         if name.is_empty() {
             return self.notice("Введите имя файла", cx);
         }
@@ -319,10 +379,14 @@ impl FilesWindow {
                 self.navigate(places::Target::Dir(target), cx);
             }
             Ok(_) => {
-                let shown = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let shown = target
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
                 self.dialog = Some(Dialog::Confirm {
                     title: format!("Заменить «{shown}»?"),
-                    body: "Файл с таким именем уже существует. Его содержимое будет заменено.".into(),
+                    body: "Файл с таким именем уже существует. Его содержимое будет заменено."
+                        .into(),
                     ok: "Заменить",
                     action: ConfirmAction::Overwrite(target),
                 });
@@ -349,7 +413,14 @@ impl FilesWindow {
             }
             FilePickResult {
                 paths: paths.iter().map(|f| logic::path_to_bytes(f)).collect(),
-                choices: p.choices.iter().map(|(c, v)| ChoiceSelection { id: c.id.clone(), value: v.clone() }).collect(),
+                choices: p
+                    .choices
+                    .iter()
+                    .map(|(c, v)| ChoiceSelection {
+                        id: c.id.clone(),
+                        value: v.clone(),
+                    })
+                    .collect(),
                 current_filter: p.active_filter().cloned().into_iter().collect(),
                 writable: true,
             }
@@ -381,7 +452,13 @@ impl FilesWindow {
                 i.filter(|m| {
                     matches!(
                         m.cmd,
-                        Cmd::Open | Cmd::Copy | Cmd::NewFolder | Cmd::CopyPath | Cmd::ToggleHidden | Cmd::SelectAll | Cmd::View(_)
+                        Cmd::Open
+                            | Cmd::Copy
+                            | Cmd::NewFolder
+                            | Cmd::CopyPath
+                            | Cmd::ToggleHidden
+                            | Cmd::SelectAll
+                            | Cmd::View(_)
                     )
                 })
                 .map(|mut m| {
@@ -401,10 +478,15 @@ impl FilesWindow {
 
     /// Первый кадр пикера: меряем время от вызова портала (бюджет — 80 мс при тёплом хосте).
     pub(super) fn pick_frame_drawn(&mut self) {
-        let Some(p) = self.pick.as_mut().filter(|p| !p.first_frame_logged) else { return };
+        let Some(p) = self.pick.as_mut().filter(|p| !p.first_frame_logged) else {
+            return;
+        };
         p.first_frame_logged = true;
         if std::env::var_os("CONCHY_PORTAL_TRACE").is_some() {
-            eprintln!("[conchy-files] picker first frame: {:.1} ms", p.started.elapsed().as_secs_f64() * 1000.0);
+            eprintln!(
+                "[conchy-files] picker first frame: {:.1} ms",
+                p.started.elapsed().as_secs_f64() * 1000.0
+            );
         }
     }
 
@@ -415,7 +497,11 @@ impl FilesWindow {
         }
         self.rebuild_visible();
         // Невидимое не может быть выбрано.
-        let present: std::collections::HashSet<&PathBuf> = self.visible.iter().map(|&i| &self.rows[i].entry.path).collect();
+        let present: std::collections::HashSet<&PathBuf> = self
+            .visible
+            .iter()
+            .map(|&i| &self.rows[i].entry.path)
+            .collect();
         self.selected.retain(|p| present.contains(p));
         cx.notify();
     }
@@ -432,8 +518,14 @@ impl FilesWindow {
                 .border_1()
                 .flex_shrink_0()
                 .cursor_pointer()
-                .when(primary, |d| d.bg(rgb(ACCENT)).border_color(rgb(ACCENT)).text_color(rgb(BG)))
-                .when(!primary, |d| d.border_color(rgb(BORDER)).hover(|s| s.bg(rgb(BORDER))))
+                .when(primary, |d| {
+                    d.bg(rgb(ACCENT))
+                        .border_color(rgb(ACCENT))
+                        .text_color(rgb(BG))
+                })
+                .when(!primary, |d| {
+                    d.border_color(rgb(BORDER)).hover(|s| s.bg(rgb(BORDER)))
+                })
                 .child(label)
         };
         let dropdown = |id: &'static str, text: String| {
@@ -452,18 +544,30 @@ impl FilesWindow {
 
         let mut controls = div().flex().items_center().gap_3().w_full();
         if !p.req.filters.is_empty() {
-            let name = p.active_filter().map(|f| f.name.clone()).unwrap_or_default();
-            let mut wrap = div().relative().child(
-                dropdown("pick-filter", name).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    if let Some(p) = &mut this.pick {
-                        p.popup = (p.popup != Some(Popup::Filter)).then_some(Popup::Filter);
-                    }
-                    cx.notify();
-                })),
-            );
+            let name = p
+                .active_filter()
+                .map(|f| f.name.clone())
+                .unwrap_or_default();
+            let mut wrap = div()
+                .relative()
+                .child(dropdown("pick-filter", name).on_click(cx.listener(
+                    |this, _: &ClickEvent, _, cx| {
+                        if let Some(p) = &mut this.pick {
+                            p.popup = (p.popup != Some(Popup::Filter)).then_some(Popup::Filter);
+                        }
+                        cx.notify();
+                    },
+                )));
             if p.popup == Some(Popup::Filter) {
-                let items = p.req.filters.iter().enumerate().map(|(i, f)| (f.name.clone(), p.filter == Some(i)));
-                wrap = wrap.child(popup_list(items, cx, |this, i, cx| this.set_pick_filter(i, cx)));
+                let items = p
+                    .req
+                    .filters
+                    .iter()
+                    .enumerate()
+                    .map(|(i, f)| (f.name.clone(), p.filter == Some(i)));
+                wrap = wrap.child(popup_list(items, cx, |this, i, cx| {
+                    this.set_pick_filter(i, cx)
+                }));
             }
             controls = controls.child(wrap);
         }
@@ -479,8 +583,14 @@ impl FilesWindow {
                         .flex_shrink_0()
                         .cursor_pointer()
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            if let Some((_, v)) = this.pick.as_mut().and_then(|p| p.choices.get_mut(ci)) {
-                                *v = if *v == "true" { "false".into() } else { "true".into() };
+                            if let Some((_, v)) =
+                                this.pick.as_mut().and_then(|p| p.choices.get_mut(ci))
+                            {
+                                *v = if *v == "true" {
+                                    "false".into()
+                                } else {
+                                    "true".into()
+                                };
                             }
                             cx.notify();
                         }))
@@ -488,15 +598,26 @@ impl FilesWindow {
                         .child(c.label.clone()),
                 );
             } else {
-                let current = c.options.iter().find(|o| &o.id == value).map_or(value.clone(), |o| o.label.clone());
-                let mut wrap = div().relative().flex().items_center().gap_2().child(div().text_color(rgb(DIM)).child(format!("{}:", c.label))).child(
-                    dropdown("pick-combo", current).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        if let Some(p) = &mut this.pick {
-                            p.popup = (p.popup != Some(Popup::Choice(ci))).then_some(Popup::Choice(ci));
-                        }
-                        cx.notify();
-                    })),
-                );
+                let current = c
+                    .options
+                    .iter()
+                    .find(|o| &o.id == value)
+                    .map_or(value.clone(), |o| o.label.clone());
+                let mut wrap = div()
+                    .relative()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().text_color(rgb(DIM)).child(format!("{}:", c.label)))
+                    .child(dropdown("pick-combo", current).on_click(cx.listener(
+                        move |this, _: &ClickEvent, _, cx| {
+                            if let Some(p) = &mut this.pick {
+                                p.popup = (p.popup != Some(Popup::Choice(ci)))
+                                    .then_some(Popup::Choice(ci));
+                            }
+                            cx.notify();
+                        },
+                    )));
                 if p.popup == Some(Popup::Choice(ci)) {
                     let items = c.options.iter().map(|o| (o.label.clone(), &o.id == value));
                     wrap = wrap.child(popup_list(items, cx, move |this, i, cx| {
@@ -516,8 +637,14 @@ impl FilesWindow {
         }
         controls = controls
             .child(div().flex_1())
-            .child(btn("pick-cancel", "Отмена".into(), false).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.pick_cancel(cx))))
-            .child(btn("pick-accept", p.label.clone(), true).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.pick_accept(cx))));
+            .child(
+                btn("pick-cancel", "Отмена".into(), false)
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.pick_cancel(cx))),
+            )
+            .child(
+                btn("pick-accept", p.label.clone(), true)
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.pick_accept(cx))),
+            );
 
         let mut col = div()
             .flex()

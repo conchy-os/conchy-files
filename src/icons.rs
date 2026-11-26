@@ -41,7 +41,8 @@ pub fn icons() -> Arc<Icons> {
         return i.clone();
     }
     let mut w = CURRENT.write().unwrap();
-    w.get_or_insert_with(|| Arc::new(Icons::load(&user_theme_name(), &base_dirs()))).clone()
+    w.get_or_insert_with(|| Arc::new(Icons::load(&user_theme_name(), &base_dirs())))
+        .clone()
 }
 
 /// Меняет тему (из `files.kdl`). `None` — тема GTK пользователя. Возвращает `true`, если сменилась.
@@ -66,21 +67,33 @@ fn base_dirs() -> Vec<PathBuf> {
         v.push(data.join("icons"));
     }
     let sys = std::env::var("XDG_DATA_DIRS").unwrap_or_default();
-    let sys = if sys.is_empty() { "/usr/local/share:/usr/share".to_string() } else { sys };
-    v.extend(sys.split(':').filter(|s| !s.is_empty()).map(|d| PathBuf::from(d).join("icons")));
+    let sys = if sys.is_empty() {
+        "/usr/local/share:/usr/share".to_string()
+    } else {
+        sys
+    };
+    v.extend(
+        sys.split(':')
+            .filter(|s| !s.is_empty())
+            .map(|d| PathBuf::from(d).join("icons")),
+    );
     v
 }
 
 fn user_theme_name() -> String {
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-    let conf = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".config"));
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    let conf = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".config"));
     for f in ["gtk-4.0/settings.ini", "gtk-3.0/settings.ini"] {
         if let Ok(s) = fs::read_to_string(conf.join(f)) {
             for line in s.lines() {
-                if let Some((k, v)) = line.split_once('=') {
-                    if k.trim() == "gtk-icon-theme-name" {
-                        return v.trim().trim_matches('"').to_string();
-                    }
+                if let Some((k, v)) = line.split_once('=')
+                    && k.trim() == "gtk-icon-theme-name"
+                {
+                    return v.trim().trim_matches('"').to_string();
                 }
             }
         }
@@ -97,22 +110,39 @@ impl Icons {
             if chain.iter().any(|(n, _): &(String, Theme)| *n == name) {
                 continue;
             }
-            let Some((theme, inherits)) = load_theme(&name, bases) else { continue };
+            let Some((theme, inherits)) = load_theme(&name, bases) else {
+                continue;
+            };
             chain.push((name, theme));
             queue.extend(inherits);
         }
-        if !chain.iter().any(|(n, _)| n == "hicolor") {
-            if let Some((t, _)) = load_theme("hicolor", bases) {
-                chain.push(("hicolor".into(), t));
-            }
+        if !chain.iter().any(|(n, _)| n == "hicolor")
+            && let Some((t, _)) = load_theme("hicolor", bases)
+        {
+            chain.push(("hicolor".into(), t));
         }
-        let fallback = bases.iter().filter_map(|b| b.parent().map(|p| p.join("pixmaps"))).collect();
-        Icons { name: theme.to_string(), chain: chain.into_iter().map(|(_, t)| t).collect(), fallback, cache: Mutex::default() }
+        let fallback = bases
+            .iter()
+            .filter_map(|b| b.parent().map(|p| p.join("pixmaps")))
+            .collect();
+        Icons {
+            name: theme.to_string(),
+            chain: chain.into_iter().map(|(_, t)| t).collect(),
+            fallback,
+            cache: Mutex::default(),
+        }
     }
 
     /// Первая найденная иконка из списка имён (от точного к общему) для размера `size`.
     pub fn lookup(&self, names: &[impl AsRef<str>], size: u32) -> Option<PathBuf> {
-        let key = (names.iter().map(|n| n.as_ref()).collect::<Vec<_>>().join("|"), size);
+        let key = (
+            names
+                .iter()
+                .map(|n| n.as_ref())
+                .collect::<Vec<_>>()
+                .join("|"),
+            size,
+        );
         if let Some(hit) = self.cache.lock().unwrap().get(&key) {
             return hit.clone();
         }
@@ -145,8 +175,14 @@ impl Icons {
 }
 
 fn load_theme(name: &str, bases: &[PathBuf]) -> Option<(Theme, Vec<String>)> {
-    let roots: Vec<PathBuf> = bases.iter().map(|b| b.join(name)).filter(|p| p.is_dir()).collect();
-    let index = roots.iter().find_map(|r| fs::read_to_string(r.join("index.theme")).ok())?;
+    let roots: Vec<PathBuf> = bases
+        .iter()
+        .map(|b| b.join(name))
+        .filter(|p| p.is_dir())
+        .collect();
+    let index = roots
+        .iter()
+        .find_map(|r| fs::read_to_string(r.join("index.theme")).ok())?;
     let mut inherits = Vec::new();
     let mut listed = Vec::new();
     let mut sections: HashMap<String, HashMap<String, String>> = HashMap::new();
@@ -156,16 +192,23 @@ fn load_theme(name: &str, bases: &[PathBuf]) -> Option<(Theme, Vec<String>)> {
             cur = s.to_string();
             continue;
         }
-        let Some((k, v)) = line.split_once('=') else { continue };
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
         let (k, v) = (k.trim(), v.trim());
         if cur == "Icon Theme" {
             match k {
                 "Inherits" => inherits = v.split(',').map(|s| s.trim().to_string()).collect(),
-                "Directories" | "ScaledDirectories" => listed.extend(v.split(',').map(|s| s.trim().to_string())),
+                "Directories" | "ScaledDirectories" => {
+                    listed.extend(v.split(',').map(|s| s.trim().to_string()))
+                }
                 _ => {}
             }
         } else {
-            sections.entry(cur.clone()).or_default().insert(k.to_string(), v.to_string());
+            sections
+                .entry(cur.clone())
+                .or_default()
+                .insert(k.to_string(), v.to_string());
         }
     }
     let dirs = listed
@@ -187,7 +230,12 @@ fn load_theme(name: &str, bases: &[PathBuf]) -> Option<(Theme, Vec<String>)> {
                     (size.saturating_sub(t), size + t)
                 }
             };
-            Some(SubDir { scalable: kind == "Scalable", path: d, min, max })
+            Some(SubDir {
+                scalable: kind == "Scalable",
+                path: d,
+                min,
+                max,
+            })
         })
         .collect();
     Some((Theme { roots, dirs }, inherits))
@@ -205,7 +253,11 @@ fn find_in_theme(theme: &Theme, name: &str, size: u32) -> Option<PathBuf> {
                 if (d.min..=d.max).contains(&size) {
                     return Some(p);
                 }
-                let dist = if size < d.min { d.min - size } else { size.saturating_sub(d.max) };
+                let dist = if size < d.min {
+                    d.min - size
+                } else {
+                    size.saturating_sub(d.max)
+                };
                 // Вектор масштабируется без потерь: при равном расстоянии он лучше.
                 let dist = if d.scalable { dist / 2 } else { dist };
                 if best.as_ref().is_none_or(|(b, _)| dist < *b) {
@@ -246,14 +298,26 @@ mod tests {
              [16x16/places]\nSize=16\nType=Fixed\n[scalable/places]\nSize=128\nMinSize=8\nMaxSize=512\nType=Scalable\n",
             &["scalable/places/folder.svg", "16x16/places/user-home.svg"],
         );
-        mk("Parent", "[Icon Theme]\nDirectories=48x48/mimetypes\n[48x48/mimetypes]\nSize=48\nType=Threshold\n", &[
-            "48x48/mimetypes/image-png.svg",
-        ]);
-        let icons = Icons::load("Child", &[base.clone()]);
+        mk(
+            "Parent",
+            "[Icon Theme]\nDirectories=48x48/mimetypes\n[48x48/mimetypes]\nSize=48\nType=Threshold\n",
+            &["48x48/mimetypes/image-png.svg"],
+        );
+        let icons = Icons::load("Child", std::slice::from_ref(&base));
         let f = icons.lookup(&["folder"], 16).unwrap();
         assert!(f.ends_with("Child/scalable/places/folder.svg"));
-        assert!(icons.lookup(&["user-home"], 16).unwrap().ends_with("16x16/places/user-home.svg"));
-        assert!(icons.lookup(&["nope", "image-png"], 16).unwrap().ends_with("Parent/48x48/mimetypes/image-png.svg"));
+        assert!(
+            icons
+                .lookup(&["user-home"], 16)
+                .unwrap()
+                .ends_with("16x16/places/user-home.svg")
+        );
+        assert!(
+            icons
+                .lookup(&["nope", "image-png"], 16)
+                .unwrap()
+                .ends_with("Parent/48x48/mimetypes/image-png.svg")
+        );
         assert_eq!(icons.lookup(&["nope"], 16), None);
         fs::remove_dir_all(&base).unwrap();
     }

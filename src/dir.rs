@@ -51,7 +51,10 @@ impl Entry {
     /// `count_items` — считать ли элементы внутри папок (это чтение каждой подпапки).
     pub fn read(path: &Path, count_items: bool) -> io::Result<Entry> {
         let lmeta = fs::symlink_metadata(path)?;
-        let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
+        let name = path.file_name().map_or_else(
+            || path.display().to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        );
         let is_symlink = lmeta.file_type().is_symlink();
         let (meta, broken) = if is_symlink {
             match fs::metadata(path) {
@@ -63,8 +66,16 @@ impl Entry {
         };
         let is_dir = meta.is_dir();
         // Тип только по имени: содержимое читать здесь слишком дорого (см. `mime::guess_fast`).
-        let mime = if broken { mime::SYMLINK.to_string() } else { mime::db().guess_fast(&name, is_dir, meta.mode()) };
-        let items = if is_dir && count_items { fs::read_dir(path).ok().map(|d| d.count() as u64) } else { None };
+        let mime = if broken {
+            mime::SYMLINK.to_string()
+        } else {
+            mime::db().guess_fast(&name, is_dir, meta.mode())
+        };
+        let items = if is_dir && count_items {
+            fs::read_dir(path).ok().map(|d| d.count() as u64)
+        } else {
+            None
+        };
         Ok(Entry {
             name,
             path: path.to_path_buf(),
@@ -86,7 +97,10 @@ impl Entry {
 /// `count_items` — заполнять ли [`Entry::items`] у подпапок.
 pub fn list(dir: &Path, count_items: bool) -> io::Result<Vec<Entry>> {
     let rd = fs::read_dir(dir)?;
-    Ok(rd.flatten().filter_map(|e| Entry::read(&e.path(), count_items).ok()).collect())
+    Ok(rd
+        .flatten()
+        .filter_map(|e| Entry::read(&e.path(), count_items).ok())
+        .collect())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,7 +121,11 @@ pub struct Sort {
 
 impl Default for Sort {
     fn default() -> Self {
-        Sort { key: SortKey::Name, ascending: true, folders_first: true }
+        Sort {
+            key: SortKey::Name,
+            ascending: true,
+            folders_first: true,
+        }
     }
 }
 
@@ -176,7 +194,11 @@ pub fn natural_cmp(a: &str, b: &str) -> Ordering {
                 };
                 let (n, m) = (take(&mut x), take(&mut y));
                 let (nt, mt) = (n.trim_start_matches('0'), m.trim_start_matches('0'));
-                let ord = nt.len().cmp(&mt.len()).then_with(|| nt.cmp(mt)).then_with(|| n.len().cmp(&m.len()));
+                let ord = nt
+                    .len()
+                    .cmp(&mt.len())
+                    .then_with(|| nt.cmp(mt))
+                    .then_with(|| n.len().cmp(&m.len()));
                 if ord != Ordering::Equal {
                     return ord;
                 }
@@ -204,7 +226,12 @@ pub fn format_date(t: i64, now: i64) -> String {
     match days(&today) - days(&tm) {
         0 => format!("Сегодня, {time}"),
         1 => format!("Вчера, {time}"),
-        _ => format!("{:02}.{:02}.{:04}, {time}", tm.tm_mday, tm.tm_mon + 1, tm.tm_year + 1900),
+        _ => format!(
+            "{:02}.{:02}.{:04}, {time}",
+            tm.tm_mday,
+            tm.tm_mon + 1,
+            tm.tm_year + 1900
+        ),
     }
 }
 
@@ -215,7 +242,9 @@ pub fn user_name(uid: u32) -> String {
     let mut out: *mut libc::passwd = std::ptr::null_mut();
     let r = unsafe { libc::getpwuid_r(uid, &mut pw, buf.as_mut_ptr(), buf.len(), &mut out) };
     if r == 0 && !out.is_null() {
-        return unsafe { std::ffi::CStr::from_ptr(pw.pw_name) }.to_string_lossy().into_owned();
+        return unsafe { std::ffi::CStr::from_ptr(pw.pw_name) }
+            .to_string_lossy()
+            .into_owned();
     }
     uid.to_string()
 }
@@ -227,7 +256,9 @@ pub fn group_name(gid: u32) -> String {
     let mut out: *mut libc::group = std::ptr::null_mut();
     let r = unsafe { libc::getgrgid_r(gid, &mut gr, buf.as_mut_ptr(), buf.len(), &mut out) };
     if r == 0 && !out.is_null() {
-        return unsafe { std::ffi::CStr::from_ptr(gr.gr_name) }.to_string_lossy().into_owned();
+        return unsafe { std::ffi::CStr::from_ptr(gr.gr_name) }
+            .to_string_lossy()
+            .into_owned();
     }
     gid.to_string()
 }
@@ -250,10 +281,33 @@ mod tests {
 
     #[test]
     fn natural_order() {
-        let mut v = vec!["файл10", "Файл2", "файл1", ".bashrc", "Apple", "apple2", "b"];
+        let mut v = vec![
+            "файл10",
+            "Файл2",
+            "файл1",
+            ".bashrc",
+            "Apple",
+            "apple2",
+            "b",
+        ];
         v.sort_by(|a, b| natural_cmp(a, b));
-        assert_eq!(v, ["Apple", "apple2", "b", ".bashrc", "файл1", "Файл2", "файл10"]);
-        assert_eq!(natural_cmp("a01", "a1"), Ordering::Greater, "при равном числе короче — раньше");
+        assert_eq!(
+            v,
+            [
+                "Apple",
+                "apple2",
+                "b",
+                ".bashrc",
+                "файл1",
+                "Файл2",
+                "файл10"
+            ]
+        );
+        assert_eq!(
+            natural_cmp("a01", "a1"),
+            Ordering::Greater,
+            "при равном числе короче — раньше"
+        );
         assert_eq!(natural_cmp("x", "x"), Ordering::Equal);
     }
 
@@ -268,15 +322,33 @@ mod tests {
         fs::write(d.join(".hidden"), "").unwrap();
         std::os::unix::fs::symlink("nowhere", d.join("broken")).unwrap();
 
-        assert_eq!(list(&d, false).unwrap().iter().find(|e| e.is_dir).unwrap().items, None);
+        assert_eq!(
+            list(&d, false)
+                .unwrap()
+                .iter()
+                .find(|e| e.is_dir)
+                .unwrap()
+                .items,
+            None
+        );
         let mut v = list(&d, true).unwrap();
         sort(&mut v, Sort::default());
         let names: Vec<_> = v.iter().map(|e| e.name.as_str()).collect();
-        assert_eq!(names, ["Папка", "a9.txt", "a10.txt", "b.txt", "broken", ".hidden"]);
+        assert_eq!(
+            names,
+            ["Папка", "a9.txt", "a10.txt", "b.txt", "broken", ".hidden"]
+        );
         assert_eq!(v[0].items, Some(1));
         assert!(v[0].is_dir && v[4].broken && v[4].is_symlink && v[5].is_hidden());
 
-        sort(&mut v, Sort { key: SortKey::Size, ascending: false, folders_first: true });
+        sort(
+            &mut v,
+            Sort {
+                key: SortKey::Size,
+                ascending: false,
+                folders_first: true,
+            },
+        );
         assert_eq!(v[0].name, "Папка");
         assert_eq!(v[1].name, "b.txt");
         fs::remove_dir_all(&d).unwrap();
@@ -285,7 +357,10 @@ mod tests {
     #[test]
     fn dates_and_modes() {
         let now = 1_763_000_000; // ноябрь 2025
-        assert!(format_date(now - 60, now).starts_with("Сегодня") || format_date(now - 60, now).starts_with("Вчера"));
+        assert!(
+            format_date(now - 60, now).starts_with("Сегодня")
+                || format_date(now - 60, now).starts_with("Вчера")
+        );
         assert!(format_date(now - 86_400 * 30, now).contains('.'));
         assert_eq!(mode_string(0o100755), "rwxr-xr-x");
         assert_eq!(mode_string(0o640), "rw-r-----");

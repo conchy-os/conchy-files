@@ -49,7 +49,11 @@ impl Volume {
     }
 
     pub fn icon(&self) -> &'static str {
-        if self.removable { "drive-removable-media" } else { "drive-harddisk" }
+        if self.removable {
+            "drive-removable-media"
+        } else {
+            "drive-harddisk"
+        }
     }
 
     /// Можно ли «безопасно извлечь» (флешка, карта, USB-диск, образ).
@@ -65,17 +69,25 @@ fn val<'a>(p: &'a Props, k: &str) -> Option<&'a OwnedValue> {
 }
 
 fn as_bool(p: &Props, k: &str) -> bool {
-    val(p, k).and_then(|v| bool::try_from(v).ok()).unwrap_or(false)
+    val(p, k)
+        .and_then(|v| bool::try_from(v).ok())
+        .unwrap_or(false)
 }
 
 /// Число любой беззнаковой ширины: `Size` — `t` (u64), `SetupByUID` — `u` (u32).
 fn as_u64(p: &Props, k: &str) -> u64 {
     let Some(v) = val(p, k) else { return 0 };
-    u64::try_from(v).ok().or_else(|| u32::try_from(v).ok().map(u64::from)).unwrap_or(0)
+    u64::try_from(v)
+        .ok()
+        .or_else(|| u32::try_from(v).ok().map(u64::from))
+        .unwrap_or(0)
 }
 
 fn as_string(p: &Props, k: &str) -> String {
-    val(p, k).and_then(|v| v.try_clone().ok()).and_then(|v| String::try_from(v).ok()).unwrap_or_default()
+    val(p, k)
+        .and_then(|v| v.try_clone().ok())
+        .and_then(|v| String::try_from(v).ok())
+        .unwrap_or_default()
 }
 
 fn as_path(p: &Props, k: &str) -> Option<String> {
@@ -92,7 +104,11 @@ fn bytes_to_string(b: Vec<u8>) -> String {
 }
 
 fn as_bytes_string(p: &Props, k: &str) -> String {
-    val(p, k).and_then(|v| v.try_clone().ok()).and_then(|v| Vec::<u8>::try_from(v).ok()).map(bytes_to_string).unwrap_or_default()
+    val(p, k)
+        .and_then(|v| v.try_clone().ok())
+        .and_then(|v| Vec::<u8>::try_from(v).ok())
+        .map(bytes_to_string)
+        .unwrap_or_default()
 }
 
 fn mount_points(p: &Props) -> Vec<PathBuf> {
@@ -122,11 +138,17 @@ pub fn volumes() -> Result<Vec<Volume>, String> {
         .and_then(|b| b.path("/org/freedesktop/UDisks2"))
         .and_then(|b| b.build())
         .map_err(|e| format!("UDisks2 недоступен: {e}"))?;
-    let objects = om.get_managed_objects().map_err(|e| format!("UDisks2 недоступен: {e}"))?;
+    let objects = om
+        .get_managed_objects()
+        .map_err(|e| format!("UDisks2 недоступен: {e}"))?;
 
     let drives: HashMap<String, &Props> = objects
         .iter()
-        .filter_map(|(path, ifs)| ifs.iter().find(|(n, _)| n.as_str() == DRIVE).map(|(_, p)| (path.as_str().to_string(), p)))
+        .filter_map(|(path, ifs)| {
+            ifs.iter()
+                .find(|(n, _)| n.as_str() == DRIVE)
+                .map(|(_, p)| (path.as_str().to_string(), p))
+        })
         .collect();
 
     let mut out: Vec<Volume> = objects
@@ -134,13 +156,20 @@ pub fn volumes() -> Result<Vec<Volume>, String> {
         .filter_map(|(path, ifs)| {
             let block = ifs.iter().find(|(n, _)| n.as_str() == BLOCK)?.1;
             // Size 0 — пустой узел (`/dev/loop0` без образа, кардридер без карты).
-            if as_string(block, "IdUsage") != "filesystem" || as_bool(block, "HintIgnore") || as_u64(block, "Size") == 0 {
+            if as_string(block, "IdUsage") != "filesystem"
+                || as_bool(block, "HintIgnore")
+                || as_u64(block, "Size") == 0
+            {
                 return None;
             }
-            let fs = ifs.iter().find(|(n, _)| n.as_str() == FILESYSTEM).map(|(_, p)| p);
+            let fs = ifs
+                .iter()
+                .find(|(n, _)| n.as_str() == FILESYSTEM)
+                .map(|(_, p)| p);
             let drive_path = as_path(block, "Drive");
             let drive = drive_path.as_ref().and_then(|d| drives.get(d)).copied();
-            let removable = drive.is_some_and(|d| as_bool(d, "Removable") || as_bool(d, "MediaRemovable"));
+            let removable =
+                drive.is_some_and(|d| as_bool(d, "Removable") || as_bool(d, "MediaRemovable"));
             let system = as_bool(block, "HintSystem");
             let mount_point = fs.map(mount_points).and_then(|m| m.into_iter().next());
             if mount_point.as_ref().is_some_and(|m| !user_visible(m)) {
@@ -169,7 +198,13 @@ pub fn volumes() -> Result<Vec<Volume>, String> {
                 removable,
                 ejectable: drive.is_some_and(|d| as_bool(d, "Ejectable")),
                 can_power_off: drive.is_some_and(|d| as_bool(d, "CanPowerOff")),
-                model: drive.map(|d| format!("{} {}", as_string(d, "Vendor"), as_string(d, "Model")).trim().to_string()).unwrap_or_default(),
+                model: drive
+                    .map(|d| {
+                        format!("{} {}", as_string(d, "Vendor"), as_string(d, "Model"))
+                            .trim()
+                            .to_string()
+                    })
+                    .unwrap_or_default(),
                 system,
                 is_loop: lp.is_some(),
             })
@@ -182,7 +217,10 @@ pub fn volumes() -> Result<Vec<Volume>, String> {
 /// Точка монтирования, которую стоит показывать как отдельное устройство (правило GIO).
 fn user_visible(m: &std::path::Path) -> bool {
     let home = crate::places::home();
-    m.starts_with("/run/media/") || m.starts_with("/media/") || m.starts_with("/mnt/") || (m.starts_with(&home) && m != home)
+    m.starts_with("/run/media/")
+        || m.starts_with("/media/")
+        || m.starts_with("/mnt/")
+        || (m.starts_with(&home) && m != home)
 }
 
 fn no_options() -> HashMap<&'static str, Value<'static>> {
@@ -192,7 +230,10 @@ fn no_options() -> HashMap<&'static str, Value<'static>> {
 /// Текст ошибки UDisks2 без служебного префикса D-Bus.
 fn clean(e: zbus::Error) -> String {
     let s = e.to_string();
-    let s = s.split_once(": ").map(|(_, rest)| rest.to_string()).unwrap_or(s);
+    let s = s
+        .split_once(": ")
+        .map(|(_, rest)| rest.to_string())
+        .unwrap_or(s);
     if s.contains("NotAuthorized") || s.contains("not authorized") {
         return "нет разрешения (polkit)".into();
     }
@@ -206,15 +247,31 @@ fn clean(e: zbus::Error) -> String {
 pub fn mount(volume: &Volume) -> Result<PathBuf, String> {
     let conn = system_bus()?;
     let reply = conn
-        .call_method(Some(SERVICE), volume.object.as_str(), Some(FILESYSTEM), "Mount", &(no_options(),))
+        .call_method(
+            Some(SERVICE),
+            volume.object.as_str(),
+            Some(FILESYSTEM),
+            "Mount",
+            &(no_options(),),
+        )
         .map_err(clean)?;
-    reply.body().deserialize::<String>().map(PathBuf::from).map_err(|e| e.to_string())
+    reply
+        .body()
+        .deserialize::<String>()
+        .map(PathBuf::from)
+        .map_err(|e| e.to_string())
 }
 
 pub fn unmount(volume: &Volume) -> Result<(), String> {
     let conn = system_bus()?;
-    conn.call_method(Some(SERVICE), volume.object.as_str(), Some(FILESYSTEM), "Unmount", &(no_options(),))
-        .map_err(clean)?;
+    conn.call_method(
+        Some(SERVICE),
+        volume.object.as_str(),
+        Some(FILESYSTEM),
+        "Unmount",
+        &(no_options(),),
+    )
+    .map_err(clean)?;
     Ok(())
 }
 
@@ -227,19 +284,40 @@ pub fn eject(volume: &Volume, all: &[Volume]) -> Result<(), String> {
             unmount(volume)?;
         }
         let conn = system_bus()?;
-        conn.call_method(Some(SERVICE), volume.object.as_str(), Some(LOOP), "Delete", &(no_options(),))
-            .map_err(clean)?;
+        conn.call_method(
+            Some(SERVICE),
+            volume.object.as_str(),
+            Some(LOOP),
+            "Delete",
+            &(no_options(),),
+        )
+        .map_err(clean)?;
         return Ok(());
     }
-    let Some(drive) = &volume.drive else { return unmount(volume) };
-    for v in all.iter().filter(|v| v.drive.as_ref() == Some(drive) && v.mount_point.is_some()) {
+    let Some(drive) = &volume.drive else {
+        return unmount(volume);
+    };
+    for v in all
+        .iter()
+        .filter(|v| v.drive.as_ref() == Some(drive) && v.mount_point.is_some())
+    {
         unmount(v)?;
     }
     let conn = system_bus()?;
-    let method = if volume.can_power_off { "PowerOff" } else { "Eject" };
+    let method = if volume.can_power_off {
+        "PowerOff"
+    } else {
+        "Eject"
+    };
     if volume.can_power_off || volume.ejectable {
-        conn.call_method(Some(SERVICE), drive.as_str(), Some(DRIVE), method, &(no_options(),))
-            .map_err(clean)?;
+        conn.call_method(
+            Some(SERVICE),
+            drive.as_str(),
+            Some(DRIVE),
+            method,
+            &(no_options(),),
+        )
+        .map_err(clean)?;
     }
     Ok(())
 }
@@ -250,11 +328,20 @@ pub fn watch(on_change: impl Fn() + Send + 'static) {
     std::thread::Builder::new()
         .name("conchy-files-udisks".into())
         .spawn(move || {
-            let Ok(conn) = Connection::system() else { return };
-            let Ok(rule) = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).sender(SERVICE).map(|b| b.build()) else {
+            let Ok(conn) = Connection::system() else {
                 return;
             };
-            let Ok(iter) = zbus::blocking::MessageIterator::for_match_rule(rule, &conn, Some(64)) else { return };
+            let Ok(rule) = zbus::MatchRule::builder()
+                .msg_type(zbus::message::Type::Signal)
+                .sender(SERVICE)
+                .map(|b| b.build())
+            else {
+                return;
+            };
+            let Ok(iter) = zbus::blocking::MessageIterator::for_match_rule(rule, &conn, Some(64))
+            else {
+                return;
+            };
             for msg in iter {
                 if msg.is_err() {
                     break;
@@ -294,7 +381,10 @@ mod tests {
         assert!(vol("", 0).can_eject());
         assert_eq!(bytes_to_string(b"/dev/sdb1\0".to_vec()), "/dev/sdb1");
         assert!(user_visible(std::path::Path::new("/run/media/u/USB")));
-        assert!(!user_visible(std::path::Path::new("/")) && !user_visible(std::path::Path::new("/var/log")));
+        assert!(
+            !user_visible(std::path::Path::new("/"))
+                && !user_visible(std::path::Path::new("/var/log"))
+        );
     }
 
     #[test]

@@ -23,18 +23,36 @@ pub struct App {
 fn data_dirs() -> Vec<PathBuf> {
     let mut v = Vec::new();
     let home = crate::places::home();
-    v.push(std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home.join(".local/share")));
+    v.push(
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .unwrap_or_else(|| home.join(".local/share")),
+    );
     let sys = std::env::var("XDG_DATA_DIRS").unwrap_or_default();
-    let sys = if sys.is_empty() { "/usr/local/share:/usr/share".to_string() } else { sys };
+    let sys = if sys.is_empty() {
+        "/usr/local/share:/usr/share".to_string()
+    } else {
+        sys
+    };
     v.extend(sys.split(':').filter(|s| !s.is_empty()).map(PathBuf::from));
     v
 }
 
 fn config_dirs() -> Vec<PathBuf> {
     let home = crate::places::home();
-    let mut v = vec![std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home.join(".config"))];
+    let mut v = vec![
+        std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .unwrap_or_else(|| home.join(".config")),
+    ];
     let sys = std::env::var("XDG_CONFIG_DIRS").unwrap_or_default();
-    let sys = if sys.is_empty() { "/etc/xdg".to_string() } else { sys };
+    let sys = if sys.is_empty() {
+        "/etc/xdg".to_string()
+    } else {
+        sys
+    };
     v.extend(sys.split(':').filter(|s| !s.is_empty()).map(PathBuf::from));
     v
 }
@@ -70,13 +88,14 @@ pub fn parse_desktop(text: &str, id: &str, path: &Path, lang: Option<&str>) -> O
     }
     let exec = kv.get("Exec")?.to_string();
     if let Some(try_exec) = kv.get("TryExec") {
-        if find_in_path(try_exec).is_none() {
-            return None;
-        }
+        find_in_path(try_exec)?;
     }
     // Name[ru_RU] → Name[ru] → Name.
     let name = lang
-        .and_then(|l| kv.get(format!("Name[{l}]").as_str()).or_else(|| kv.get(format!("Name[{}]", l.split('_').next().unwrap_or(l)).as_str())))
+        .and_then(|l| {
+            kv.get(format!("Name[{l}]").as_str())
+                .or_else(|| kv.get(format!("Name[{}]", l.split('_').next().unwrap_or(l)).as_str()))
+        })
         .or_else(|| kv.get("Name"))?
         .to_string();
     Some(App {
@@ -85,7 +104,15 @@ pub fn parse_desktop(text: &str, id: &str, path: &Path, lang: Option<&str>) -> O
         exec,
         icon: kv.get("Icon").unwrap_or(&"").to_string(),
         terminal: kv.get("Terminal") == Some(&"true"),
-        mime_types: kv.get("MimeType").map(|m| m.split(';').filter(|s| !s.is_empty()).map(String::from).collect()).unwrap_or_default(),
+        mime_types: kv
+            .get("MimeType")
+            .map(|m| {
+                m.split(';')
+                    .filter(|s| !s.is_empty())
+                    .map(String::from)
+                    .collect()
+            })
+            .unwrap_or_default(),
         path: path.to_path_buf(),
     })
     // NoDisplay=true программы не прячем совсем: в «Открыть с помощью» они нужны (как у GIO).
@@ -95,7 +122,9 @@ fn find_in_path(cmd: &str) -> Option<PathBuf> {
     if cmd.contains('/') {
         return Path::new(cmd).is_file().then(|| PathBuf::from(cmd));
     }
-    std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join(cmd)).find(|p| p.is_file())
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .map(|d| d.join(cmd))
+        .find(|p| p.is_file())
 }
 
 /// Все установленные приложения. Файл из каталога выше по приоритету перекрывает тот же id ниже.
@@ -117,18 +146,24 @@ pub fn all_apps() -> Vec<App> {
                     continue;
                 }
                 // Подпапки дают id через дефис: kde/org.kde.okular.desktop → kde-org.kde.okular.desktop.
-                let id = p.strip_prefix(&base).map(|r| r.to_string_lossy().replace('/', "-")).unwrap_or_default();
+                let id = p
+                    .strip_prefix(&base)
+                    .map(|r| r.to_string_lossy().replace('/', "-"))
+                    .unwrap_or_default();
                 if seen.contains_key(&id) {
                     continue;
                 }
-                if let Some(app) = fs::read_to_string(&p).ok().and_then(|t| parse_desktop(&t, &id, &p, lang.as_deref())) {
+                if let Some(app) = fs::read_to_string(&p)
+                    .ok()
+                    .and_then(|t| parse_desktop(&t, &id, &p, lang.as_deref()))
+                {
                     seen.insert(id, app);
                 }
             }
         }
     }
     let mut v: Vec<App> = seen.into_values().collect();
-    v.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    v.sort_by_key(|a| a.name.to_lowercase());
     v
 }
 
@@ -147,8 +182,15 @@ pub fn parse_mimeapps(text: &str, into: &mut Associations) {
             section = line;
             continue;
         }
-        let Some((mime, ids)) = line.split_once('=') else { continue };
-        let ids: Vec<String> = ids.split(';').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect();
+        let Some((mime, ids)) = line.split_once('=') else {
+            continue;
+        };
+        let ids: Vec<String> = ids
+            .split(';')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+            .collect();
         let map = match section {
             "[Default Applications]" => &mut into.defaults,
             "[Added Associations]" => &mut into.added,
@@ -163,7 +205,9 @@ pub fn parse_mimeapps(text: &str, into: &mut Associations) {
 /// `mimeapps.list` по порядку важности: `~/.config`, `/etc/xdg`, `…/applications`.
 pub fn associations() -> Associations {
     let mut a = Associations::default();
-    let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default().to_lowercase();
+    let desktop = std::env::var("XDG_CURRENT_DESKTOP")
+        .unwrap_or_default()
+        .to_lowercase();
     let mut files = Vec::new();
     for d in config_dirs() {
         for de in desktop.split(':').filter(|s| !s.is_empty()) {
@@ -190,7 +234,11 @@ pub fn apps_for(mime: &str, all: &[App], assoc: &Associations) -> Vec<App> {
     if mime.starts_with("text/") && mime != "text/plain" {
         mimes.push("text/plain".into());
     }
-    let removed: Vec<&String> = mimes.iter().filter_map(|m| assoc.removed.get(m)).flatten().collect();
+    let removed: Vec<&String> = mimes
+        .iter()
+        .filter_map(|m| assoc.removed.get(m))
+        .flatten()
+        .collect();
     let by_id = |id: &str| all.iter().find(|a| a.id == id);
     let mut out: Vec<App> = Vec::new();
     let push = |a: &App, out: &mut Vec<App>| {
@@ -295,8 +343,15 @@ pub fn expand_exec(app: &App, files: &[PathBuf]) -> Vec<Vec<String>> {
                         }
                         match chars.next() {
                             Some('%') => s.push('%'),
-                            Some('f') => s.push_str(&chunk.first().map(|p| p.display().to_string()).unwrap_or_default()),
-                            Some('u') => s.push_str(&chunk.first().map(|p| uri(p)).unwrap_or_default()),
+                            Some('f') => s.push_str(
+                                &chunk
+                                    .first()
+                                    .map(|p| p.display().to_string())
+                                    .unwrap_or_default(),
+                            ),
+                            Some('u') => {
+                                s.push_str(&chunk.first().map(|p| uri(p)).unwrap_or_default())
+                            }
                             Some('c') => s.push_str(&app.name),
                             Some('k') => s.push_str(&app.path.display().to_string()),
                             _ => {} // %d %D %n %N %v %m — устаревшие, убираются
@@ -310,7 +365,14 @@ pub fn expand_exec(app: &App, files: &[PathBuf]) -> Vec<Vec<String>> {
         }
         argv
     };
-    if single && files.len() > 1 { files.iter().map(|f| build(std::slice::from_ref(f))).collect() } else { vec![build(files)] }
+    if single && files.len() > 1 {
+        files
+            .iter()
+            .map(|f| build(std::slice::from_ref(f)))
+            .collect()
+    } else {
+        vec![build(files)]
+    }
 }
 
 fn split_exec(exec: &str) -> Vec<String> {
@@ -350,19 +412,32 @@ fn encode_path(p: &Path) -> String {
     p.as_os_str()
         .as_bytes()
         .iter()
-        .map(|&b| if b.is_ascii_alphanumeric() || b"/-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
+        .map(|&b| {
+            if b.is_ascii_alphanumeric() || b"/-_.~".contains(&b) {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
         .collect()
 }
 
 /// Запускает программу с файлами. Процесс отвязывается от нас и живёт сам.
 /// `terminal` — чем запускать программы с `Terminal=true`.
-pub fn launch(app: &App, files: &[PathBuf], terminal: Option<&str>, cwd: Option<&Path>) -> std::io::Result<()> {
+pub fn launch(
+    app: &App,
+    files: &[PathBuf],
+    terminal: Option<&str>,
+    cwd: Option<&Path>,
+) -> std::io::Result<()> {
     for mut argv in expand_exec(app, files) {
         if argv.is_empty() {
             continue;
         }
         if app.terminal {
-            let t = terminal.ok_or_else(|| std::io::Error::other("не найден терминал для консольной программы"))?;
+            let t = terminal.ok_or_else(|| {
+                std::io::Error::other("не найден терминал для консольной программы")
+            })?;
             argv.splice(0..0, [t.to_string(), "-e".into()]);
         }
         let mut cmd = std::process::Command::new(&argv[0]);
@@ -387,24 +462,82 @@ mod tests {
     fn parses_desktop_files() {
         let a = parse_desktop(LOUPE, "loupe.desktop", Path::new("/x"), Some("ru_RU")).unwrap();
         assert_eq!(a.name, "Просмотр изображений");
-        assert_eq!(a.exec, "loupe %U", "Exec из раздела действия не перекрывает основной");
+        assert_eq!(
+            a.exec, "loupe %U",
+            "Exec из раздела действия не перекрывает основной"
+        );
         assert_eq!(a.mime_types, ["image/png", "image/jpeg"]);
-        assert!(parse_desktop("[Desktop Entry]\nType=Link\nName=x\nURL=y", "l", Path::new("/x"), None).is_none());
-        assert!(parse_desktop("[Desktop Entry]\nType=Application\nName=x\nExec=x\nHidden=true", "h", Path::new("/x"), None).is_none());
-        assert!(parse_desktop("[Desktop Entry]\nType=Application\nName=x\nExec=x\nTryExec=no-such-binary-xyz", "t", Path::new("/x"), None).is_none());
+        assert!(
+            parse_desktop(
+                "[Desktop Entry]\nType=Link\nName=x\nURL=y",
+                "l",
+                Path::new("/x"),
+                None
+            )
+            .is_none()
+        );
+        assert!(
+            parse_desktop(
+                "[Desktop Entry]\nType=Application\nName=x\nExec=x\nHidden=true",
+                "h",
+                Path::new("/x"),
+                None
+            )
+            .is_none()
+        );
+        assert!(
+            parse_desktop(
+                "[Desktop Entry]\nType=Application\nName=x\nExec=x\nTryExec=no-such-binary-xyz",
+                "t",
+                Path::new("/x"),
+                None
+            )
+            .is_none()
+        );
     }
 
     #[test]
     fn expands_exec_field_codes() {
-        let mut a = parse_desktop(LOUPE, "loupe.desktop", Path::new("/usr/share/applications/loupe.desktop"), None).unwrap();
-        let files = [PathBuf::from("/tmp/a b.png"), PathBuf::from("/tmp/Фото.jpg")];
-        assert_eq!(expand_exec(&a, &files), vec![vec!["loupe", "file:///tmp/a%20b.png", "file:///tmp/%D0%A4%D0%BE%D1%82%D0%BE.jpg"]]);
+        let mut a = parse_desktop(
+            LOUPE,
+            "loupe.desktop",
+            Path::new("/usr/share/applications/loupe.desktop"),
+            None,
+        )
+        .unwrap();
+        let files = [
+            PathBuf::from("/tmp/a b.png"),
+            PathBuf::from("/tmp/Фото.jpg"),
+        ];
+        assert_eq!(
+            expand_exec(&a, &files),
+            vec![vec![
+                "loupe",
+                "file:///tmp/a%20b.png",
+                "file:///tmp/%D0%A4%D0%BE%D1%82%D0%BE.jpg"
+            ]]
+        );
         a.exec = r#"sh -c "echo \"%f\"" %f --name=%c %i 100%%"#.into();
         let cmds = expand_exec(&a, &files);
         assert_eq!(cmds.len(), 2, "%f — по команде на файл");
-        assert_eq!(cmds[0], ["sh", "-c", "echo \"/tmp/a b.png\"", "/tmp/a b.png", "--name=Image Viewer", "--icon", "org.gnome.Loupe", "100%"]);
+        assert_eq!(
+            cmds[0],
+            [
+                "sh",
+                "-c",
+                "echo \"/tmp/a b.png\"",
+                "/tmp/a b.png",
+                "--name=Image Viewer",
+                "--icon",
+                "org.gnome.Loupe",
+                "100%"
+            ]
+        );
         a.exec = "app %F %d".into();
-        assert_eq!(expand_exec(&a, &files[..1]), vec![vec!["app", "/tmp/a b.png"]]);
+        assert_eq!(
+            expand_exec(&a, &files[..1]),
+            vec![vec!["app", "/tmp/a b.png"]]
+        );
     }
 
     #[test]
@@ -417,17 +550,53 @@ mod tests {
             parse_desktop("[Desktop Entry]\nType=Application\nName=Zed\nExec=zed %U\nMimeType=text/plain;", "zed.desktop", Path::new("/x"), None).unwrap(),
         ];
         let mut assoc = Associations::default();
-        parse_mimeapps("[Default Applications]\nimage/png=gimp.desktop;\n[Removed Associations]\ntext/x-rust=ed.desktop;\n", &mut assoc);
-        let ids = |m: &str| apps_for(m, &all, &assoc).into_iter().map(|a| a.id).collect::<Vec<_>>();
-        assert_eq!(ids("image/png"), ["gimp.desktop", "loupe.desktop"], "умолчание первым");
-        assert_eq!(ids("text/x-csrc"), ["ed.desktop", "zed.desktop", "atom.desktop"], "для text/* — программы text/plain, консольные последними");
+        parse_mimeapps(
+            "[Default Applications]\nimage/png=gimp.desktop;\n[Removed Associations]\ntext/x-rust=ed.desktop;\n",
+            &mut assoc,
+        );
+        let ids = |m: &str| {
+            apps_for(m, &all, &assoc)
+                .into_iter()
+                .map(|a| a.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            ids("image/png"),
+            ["gimp.desktop", "loupe.desktop"],
+            "умолчание первым"
+        );
+        assert_eq!(
+            ids("text/x-csrc"),
+            ["ed.desktop", "zed.desktop", "atom.desktop"],
+            "для text/* — программы text/plain, консольные последними"
+        );
         let mut chosen = assoc.clone();
-        parse_mimeapps("[Default Applications]\ntext/plain=atom.desktop;\n", &mut chosen);
-        assert_eq!(apps_for("text/plain", &all, &chosen)[0].id, "atom.desktop", "явный выбор пользователя главнее");
-        assert!(!ids("text/x-rust").contains(&"ed.desktop".to_string()), "убранная пользователем связь не предлагается");
+        parse_mimeapps(
+            "[Default Applications]\ntext/plain=atom.desktop;\n",
+            &mut chosen,
+        );
+        assert_eq!(
+            apps_for("text/plain", &all, &chosen)[0].id,
+            "atom.desktop",
+            "явный выбор пользователя главнее"
+        );
+        assert!(
+            !ids("text/x-rust").contains(&"ed.desktop".to_string()),
+            "убранная пользователем связь не предлагается"
+        );
 
-        let edited = with_default("# мой файл\n[Added Associations]\nx/y=a;\n[Default Applications]\nimage/png=gimp.desktop;\ntext/plain=ed.desktop;\n", "image/png", "loupe.desktop");
-        assert_eq!(edited, "# мой файл\n[Added Associations]\nx/y=a;\n[Default Applications]\nimage/png=loupe.desktop;\ntext/plain=ed.desktop;\n");
-        assert_eq!(with_default("", "a/b", "x.desktop"), "[Default Applications]\na/b=x.desktop;\n");
+        let edited = with_default(
+            "# мой файл\n[Added Associations]\nx/y=a;\n[Default Applications]\nimage/png=gimp.desktop;\ntext/plain=ed.desktop;\n",
+            "image/png",
+            "loupe.desktop",
+        );
+        assert_eq!(
+            edited,
+            "# мой файл\n[Added Associations]\nx/y=a;\n[Default Applications]\nimage/png=loupe.desktop;\ntext/plain=ed.desktop;\n"
+        );
+        assert_eq!(
+            with_default("", "a/b", "x.desktop"),
+            "[Default Applications]\na/b=x.desktop;\n"
+        );
     }
 }

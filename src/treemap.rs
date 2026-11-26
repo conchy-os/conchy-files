@@ -25,7 +25,12 @@ impl Rect {
     }
 
     pub fn inset(&self, d: f32) -> Rect {
-        Rect::new(self.x + d, self.y + d, (self.w - 2.0 * d).max(0.0), (self.h - 2.0 * d).max(0.0))
+        Rect::new(
+            self.x + d,
+            self.y + d,
+            (self.w - 2.0 * d).max(0.0),
+            (self.h - 2.0 * d).max(0.0),
+        )
     }
 }
 
@@ -40,7 +45,12 @@ pub fn squarify(values: &[f64], bounds: Rect) -> Vec<Rect> {
     let scale = (bounds.w as f64 * bounds.h as f64) / total;
     let areas: Vec<f64> = values.iter().map(|v| v * scale).collect();
 
-    let mut free = (bounds.x as f64, bounds.y as f64, bounds.w as f64, bounds.h as f64);
+    let mut free = (
+        bounds.x as f64,
+        bounds.y as f64,
+        bounds.w as f64,
+        bounds.h as f64,
+    );
     let mut start = 0;
     while start < areas.len() && areas[start] > 0.0 {
         let side = free.2.min(free.3);
@@ -110,7 +120,9 @@ mod tests {
         assert!((total - 24.0).abs() < 1e-3);
         for (r, v) in rs.iter().zip(vals) {
             assert!((r.area() - v as f32).abs() < 1e-3);
-            assert!(r.x >= -1e-4 && r.y >= -1e-4 && r.x + r.w <= 6.0 + 1e-3 && r.y + r.h <= 4.0 + 1e-3);
+            assert!(
+                r.x >= -1e-4 && r.y >= -1e-4 && r.x + r.w <= 6.0 + 1e-3 && r.y + r.h <= 4.0 + 1e-3
+            );
         }
         for i in 0..rs.len() {
             for j in i + 1..rs.len() {

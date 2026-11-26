@@ -49,13 +49,20 @@ pub fn db() -> &'static MimeDb {
 
 fn data_dirs() -> Vec<PathBuf> {
     let mut v = Vec::new();
-    if let Some(h) = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).filter(|p| p.is_absolute()) {
+    if let Some(h) = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+    {
         v.push(h);
     } else if let Some(home) = std::env::var_os("HOME") {
         v.push(PathBuf::from(home).join(".local/share"));
     }
     let sys = std::env::var("XDG_DATA_DIRS").unwrap_or_default();
-    let sys = if sys.is_empty() { "/usr/local/share:/usr/share".to_string() } else { sys };
+    let sys = if sys.is_empty() {
+        "/usr/local/share:/usr/share".to_string()
+    } else {
+        sys
+    };
     v.extend(sys.split(':').filter(|s| !s.is_empty()).map(PathBuf::from));
     v
 }
@@ -63,7 +70,10 @@ fn data_dirs() -> Vec<PathBuf> {
 impl MimeDb {
     /// Читает базы из `<dir>/mime/`. Каталоги в начале списка важнее.
     pub fn load(data_dirs: &[PathBuf]) -> Self {
-        let mut db = MimeDb { lang: lang_from_env(), ..Default::default() };
+        let mut db = MimeDb {
+            lang: lang_from_env(),
+            ..Default::default()
+        };
         // Идём с конца, чтобы пользовательские записи перекрывали системные.
         for d in data_dirs.iter().rev() {
             let m = d.join("mime");
@@ -92,7 +102,11 @@ impl MimeDb {
     }
 
     fn add_subclasses(&mut self, text: &str) {
-        for (child, parent) in text.lines().filter(|l| !l.starts_with('#')).filter_map(|l| l.split_once(' ')) {
+        for (child, parent) in text
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .filter_map(|l| l.split_once(' '))
+        {
             let v = self.parents.entry(child.trim().to_string()).or_default();
             let parent = parent.trim().to_string();
             if !v.contains(&parent) {
@@ -138,8 +152,12 @@ impl MimeDb {
     fn add_globs2(&mut self, text: &str) {
         for line in text.lines().filter(|l| !l.starts_with('#')) {
             let mut it = line.splitn(4, ':');
-            let (Some(w), Some(mime), Some(glob)) = (it.next(), it.next(), it.next()) else { continue };
-            let Ok(weight) = w.parse::<u32>() else { continue };
+            let (Some(w), Some(mime), Some(glob)) = (it.next(), it.next(), it.next()) else {
+                continue;
+            };
+            let Ok(weight) = w.parse::<u32>() else {
+                continue;
+            };
             if glob == "__NOGLOBS__" {
                 continue;
             }
@@ -160,10 +178,13 @@ impl MimeDb {
                     }
                 }
                 _ if !glob.contains(['*', '?', '[']) => keep(&mut self.literal, glob.to_string()),
-                _ => self.patterns.push((weight, glob.to_string(), mime.to_string())),
+                _ => self
+                    .patterns
+                    .push((weight, glob.to_string(), mime.to_string())),
             }
         }
-        self.patterns.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.len().cmp(&a.1.len())));
+        self.patterns
+            .sort_by(|a, b| b.0.cmp(&a.0).then(b.1.len().cmp(&a.1.len())));
     }
 
     /// Тип по имени файла, без чтения содержимого.
@@ -174,12 +195,19 @@ impl MimeDb {
         // Самое длинное расширение побеждает: `a.tar.gz` → сначала `tar.gz`, потом `gz`.
         for (i, _) in name.match_indices('.') {
             let tail = &name[i + 1..];
-            if let Some((_, m)) = self.ext_cs.get(tail).or_else(|| self.ext.get(&tail.to_lowercase())) {
+            if let Some((_, m)) = self
+                .ext_cs
+                .get(tail)
+                .or_else(|| self.ext.get(&tail.to_lowercase()))
+            {
                 return Some(m);
             }
         }
         let lower = name.to_lowercase();
-        self.patterns.iter().find(|(_, g, _)| glob_match(g, name) || glob_match(g, &lower)).map(|(_, _, m)| m.as_str())
+        self.patterns
+            .iter()
+            .find(|(_, g, _)| glob_match(g, name) || glob_match(g, &lower))
+            .map(|(_, _, m)| m.as_str())
     }
 
     /// Тип файла: по имени, а если не вышло — по первым байтам.
@@ -239,19 +267,28 @@ impl MimeDb {
             return c.clone();
         }
         let c = self.read_comment(mime).unwrap_or_else(|| mime.to_string());
-        self.comments.lock().unwrap().insert(mime.to_string(), c.clone());
+        self.comments
+            .lock()
+            .unwrap()
+            .insert(mime.to_string(), c.clone());
         c
     }
 
     fn read_comment(&self, mime: &str) -> Option<String> {
-        let xml = self.dirs.iter().find_map(|d| fs::read_to_string(d.join(format!("{mime}.xml"))).ok())?;
+        let xml = self
+            .dirs
+            .iter()
+            .find_map(|d| fs::read_to_string(d.join(format!("{mime}.xml"))).ok())?;
         let lang_tag = format!("<comment xml:lang=\"{}\">", self.lang);
         let pick = |tag: &str| {
             let start = xml.find(tag)? + tag.len();
             let end = xml[start..].find("</comment>")? + start;
             Some(unescape(&xml[start..end]))
         };
-        (!self.lang.is_empty()).then(|| pick(&lang_tag)).flatten().or_else(|| pick("<comment>"))
+        (!self.lang.is_empty())
+            .then(|| pick(&lang_tag))
+            .flatten()
+            .or_else(|| pick("<comment>"))
     }
 }
 
@@ -267,7 +304,11 @@ fn lang_from_env() -> String {
 }
 
 fn unescape(s: &str) -> String {
-    s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
+    s.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&")
 }
 
 /// Тип по первым 512 байтам, для файлов, имя которых ничего не говорит:
@@ -320,12 +361,15 @@ pub fn glob_match(pattern: &str, name: &str) -> bool {
                     continue;
                 }
                 '[' => {
-                    if let Some(end) = p[pi + 1..].iter().position(|&c| c == ']').map(|e| pi + 1 + e) {
-                        if p[pi + 1..end].contains(&s[si]) {
-                            pi = end + 1;
-                            si += 1;
-                            continue;
-                        }
+                    if let Some(end) = p[pi + 1..]
+                        .iter()
+                        .position(|&c| c == ']')
+                        .map(|e| pi + 1 + e)
+                        && p[pi + 1..end].contains(&s[si])
+                    {
+                        pi = end + 1;
+                        si += 1;
+                        continue;
                     }
                 }
                 c if c == s[si] => {
@@ -358,7 +402,8 @@ mod tests {
             "# comment\n50:image/png:*.png\n50:application/gzip:*.gz\n55:application/x-compressed-tar:*.tar.gz\n\
              50:text/x-makefile:Makefile\n10:text/x-readme:README*\n50:text/x-c++src:*.C:cs\n50:text/x-csrc:*.c\n",
         );
-        db.generic_icons.insert("application/gzip".into(), "package-x-generic".into());
+        db.generic_icons
+            .insert("application/gzip".into(), "package-x-generic".into());
         db
     }
 
@@ -366,7 +411,11 @@ mod tests {
     fn matches_like_gio() {
         let db = test_db();
         assert_eq!(db.by_name("photo.PNG"), Some("image/png"));
-        assert_eq!(db.by_name("a.tar.gz"), Some("application/x-compressed-tar"), "длинное расширение первым");
+        assert_eq!(
+            db.by_name("a.tar.gz"),
+            Some("application/x-compressed-tar"),
+            "длинное расширение первым"
+        );
         assert_eq!(db.by_name("a.gz"), Some("application/gzip"));
         assert_eq!(db.by_name("Makefile"), Some("text/x-makefile"));
         assert_eq!(db.by_name("README.md"), Some("text/x-readme"));
@@ -374,7 +423,15 @@ mod tests {
         assert_eq!(db.by_name("main.c"), Some("text/x-csrc"));
         assert_eq!(db.by_name("Отчёт.PNG"), Some("image/png"));
         assert_eq!(db.by_name("noext"), None);
-        assert_eq!(db.icon_names("application/gzip"), ["application-gzip", "package-x-generic", "application-x-generic", "text-x-generic"]);
+        assert_eq!(
+            db.icon_names("application/gzip"),
+            [
+                "application-gzip",
+                "package-x-generic",
+                "application-x-generic",
+                "text-x-generic"
+            ]
+        );
         assert_eq!(db.icon_names(DIRECTORY), ["inode-directory", "folder"]);
     }
 
@@ -382,10 +439,14 @@ mod tests {
     fn subclasses_are_transitive() {
         let mut db = test_db();
         db.add_subclasses("text/x-csrc text/x-chdr\ntext/x-chdr text/plain\napplication/x-gzip-thing application/gzip\n");
-        db.aliases.insert("application/x-gzip".into(), "application/gzip".into());
+        db.aliases
+            .insert("application/x-gzip".into(), "application/gzip".into());
         assert!(db.is_a("text/x-csrc", "text/x-csrc"));
         assert!(db.is_a("text/x-csrc", "text/x-chdr"));
-        assert!(db.is_a("application/x-gzip-thing", "application/x-gzip"), "алиас родителя");
+        assert!(
+            db.is_a("application/x-gzip-thing", "application/x-gzip"),
+            "алиас родителя"
+        );
         assert!(db.is_a("text/anything", "text/plain"));
         assert!(db.is_a("image/svg+xml", "application/xml"));
         assert!(db.is_a("image/png", "application/octet-stream"));

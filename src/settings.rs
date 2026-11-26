@@ -26,12 +26,18 @@ pub struct Settings {
 impl Settings {
     /// `$XDG_CONFIG_HOME/conchy` (обычно `~/.config/conchy`).
     pub fn open() -> Self {
-        Settings { store: ConfigStore::open(None), use_bus: true }
+        Settings {
+            store: ConfigStore::open(None),
+            use_bus: true,
+        }
     }
 
     /// Отдельный каталог (тесты, `--config`).
     pub fn in_dir(dir: PathBuf) -> Self {
-        Settings { store: ConfigStore::open(Some(dir)), use_bus: false }
+        Settings {
+            store: ConfigStore::open(Some(dir)),
+            use_bus: false,
+        }
     }
 
     pub fn path(&self) -> PathBuf {
@@ -47,13 +53,19 @@ impl Settings {
     pub fn load(&self) -> Result<FilesConfig, String> {
         // Каталог только для чтения — не беда, работаем со значениями по умолчанию.
         let _ = self.store.ensure_channel(CHANNEL, default_files_kdl());
-        let doc = self.store.load_document(CHANNEL).map_err(|e| format!("{e:#}"))?;
+        let doc = self
+            .store
+            .load_document(CHANNEL)
+            .map_err(|e| format!("{e:#}"))?;
         parse_files_config(&doc).map_err(|e| format!("{e:#}"))
     }
 
     /// Пользовательские действия из блока `actions` (см. [`crate::uca`]).
     pub fn actions(&self) -> Vec<crate::uca::CustomAction> {
-        self.store.load_document(CHANNEL).map(|d| crate::uca::parse(&d)).unwrap_or_default()
+        self.store
+            .load_document(CHANNEL)
+            .map(|d| crate::uca::parse(&d))
+            .unwrap_or_default()
     }
 
     /// Меняет одно значение (`view.show-hidden` = `true`). Вызывать не из потока интерфейса:
@@ -62,7 +74,9 @@ impl Settings {
         if self.use_bus && set_via_bus(key, value).is_ok() {
             return Ok(());
         }
-        self.store.set(CHANNEL, key, value).map_err(|e| format!("{e:#}"))
+        self.store
+            .set(CHANNEL, key, value)
+            .map_err(|e| format!("{e:#}"))
     }
 
     /// Следит за каталогом настроек и вызывает `on_change` после правок.
@@ -97,7 +111,12 @@ mod tests {
         let c = s.load().unwrap();
         assert!(c.show_hidden);
         assert_eq!(c.sort_by, SortBy::Size);
-        assert!(std::fs::read_to_string(s.path()).unwrap().contains("// Ctrl+H"), "комментарии на месте");
+        assert!(
+            std::fs::read_to_string(s.path())
+                .unwrap()
+                .contains("// Ctrl+H"),
+            "комментарии на месте"
+        );
 
         std::fs::write(s.path(), "view {\n  show-hidden \n").unwrap();
         assert!(s.load().is_err(), "синтаксическая ошибка видна");

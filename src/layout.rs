@@ -15,7 +15,11 @@ pub struct Cell {
 pub enum CellKind {
     Node(NodeId),
     /// «ещё N элементов · X»: мелочь, которой не хватило места.
-    Others { parent: NodeId, count: usize, size: u64 },
+    Others {
+        parent: NodeId,
+        count: usize,
+        size: u64,
+    },
 }
 
 pub const HEADER_H: f32 = 15.0;
@@ -59,10 +63,14 @@ fn place_children(tree: &Tree, parent: NodeId, area: Rect, depth: u8, out: &mut 
     }
     if rest_count == 1 && rest_size > 0 {
         // Один «остаток» нет смысла прятать.
-        let c = *node.children.iter().find(|&&c| {
-            let s = tree.node(c).size;
-            s > 0 && !kept.contains(&c)
-        }).unwrap();
+        let c = *node
+            .children
+            .iter()
+            .find(|&&c| {
+                let s = tree.node(c).size;
+                s > 0 && !kept.contains(&c)
+            })
+            .unwrap();
         values.push(rest_size as f64);
         kept.push(c);
         rest_count = 0;
@@ -76,13 +84,26 @@ fn place_children(tree: &Tree, parent: NodeId, area: Rect, depth: u8, out: &mut 
             continue;
         }
         if i >= kept.len() {
-            out.push(Cell { rect: r, kind: CellKind::Others { parent, count: rest_count, size: rest_size }, depth });
+            out.push(Cell {
+                rect: r,
+                kind: CellKind::Others {
+                    parent,
+                    count: rest_count,
+                    size: rest_size,
+                },
+                depth,
+            });
             continue;
         }
         let id = kept[i];
-        out.push(Cell { rect: r, kind: CellKind::Node(id), depth });
+        out.push(Cell {
+            rect: r,
+            kind: CellKind::Node(id),
+            depth,
+        });
         let child = tree.node(id);
-        if child.is_dir && !child.children.is_empty() && depth < MAX_DEPTH && r.w > 6.0 && r.h > 6.0 {
+        if child.is_dir && !child.children.is_empty() && depth < MAX_DEPTH && r.w > 6.0 && r.h > 6.0
+        {
             let mut inner = r.inset(1.0);
             if r.h > 40.0 && r.w > 50.0 {
                 inner.y += HEADER_H;
@@ -104,7 +125,12 @@ mod tests {
     use crate::scan::RawNode;
 
     fn file(name: &str, size: u64) -> RawNode {
-        RawNode { name: name.into(), size, alloc: size, ..Default::default() }
+        RawNode {
+            name: name.into(),
+            size,
+            alloc: size,
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -117,11 +143,20 @@ mod tests {
             alloc: 50_000,
             children: vec![file("a.bin", 30_000), file("b.bin", 20_000)],
         });
-        let raw = RawNode { name: "/r".into(), is_dir: true, size: 51_000, alloc: 0, children: kids };
+        let raw = RawNode {
+            name: "/r".into(),
+            is_dir: true,
+            size: 51_000,
+            alloc: 0,
+            children: kids,
+        };
         let t = Tree::from_raw(raw);
         let cells = layout(&t, Tree::ROOT, Rect::new(0.0, 0.0, 400.0, 300.0));
 
-        let others: Vec<_> = cells.iter().filter(|c| matches!(c.kind, CellKind::Others { .. })).collect();
+        let others: Vec<_> = cells
+            .iter()
+            .filter(|c| matches!(c.kind, CellKind::Others { .. }))
+            .collect();
         assert_eq!(others.len(), 1, "1000 крошечных файлов собраны в один блок");
         if let CellKind::Others { count, .. } = others[0].kind {
             assert_eq!(count, 1000);

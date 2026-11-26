@@ -132,8 +132,17 @@ impl FilesWindow {
                     .map(|e| {
                         let (icon, _) = super::icon_and_kind(&e, &special);
                         // Вместо типа — где лежит, относительно папки поиска.
-                        let kind = e.path.parent().and_then(|p| p.strip_prefix(&r).ok()).map(|p| p.display().to_string()).unwrap_or_default();
-                        let kind = if kind.is_empty() { "здесь".into() } else { kind };
+                        let kind = e
+                            .path
+                            .parent()
+                            .and_then(|p| p.strip_prefix(&r).ok())
+                            .map(|p| p.display().to_string())
+                            .unwrap_or_default();
+                        let kind = if kind.is_empty() {
+                            "здесь".into()
+                        } else {
+                            kind
+                        };
                         super::make_row(e, icon, kind)
                     })
                     .collect();
@@ -157,11 +166,11 @@ impl FilesWindow {
             }
             let limited = done_rx.await.unwrap_or(false);
             let _ = this.update(cx, |this, cx| {
-                if let Some(s) = &mut this.search {
-                    if !cancel.load(Ordering::Relaxed) {
-                        s.running = false;
-                        s.limited = limited;
-                    }
+                if let Some(s) = &mut this.search
+                    && !cancel.load(Ordering::Relaxed)
+                {
+                    s.running = false;
+                    s.limited = limited;
                 }
                 cx.notify();
             });
@@ -206,7 +215,13 @@ impl FilesWindow {
                         }))
                         .child(s.field.render()),
                 )
-                .child(div().flex_shrink_0().text_color(rgb(DIM)).text_size(px(12.)).child(status))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_color(rgb(DIM))
+                        .text_size(px(12.))
+                        .child(status),
+                )
                 .child(
                     div()
                         .id("search-close")

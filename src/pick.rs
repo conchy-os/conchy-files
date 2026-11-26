@@ -28,7 +28,10 @@ pub fn path_to_bytes(p: &Path) -> Vec<u8> {
 /// (`*.png` находит `PHOTO.PNG`), MIME — с учётом подклассов.
 pub fn rule_matches(rule: &FilterRule, name: &str, mime: &str, db: &MimeDb) -> bool {
     match rule.kind {
-        RULE_GLOB => glob_match(&rule.pattern, name) || glob_match(&rule.pattern.to_lowercase(), &name.to_lowercase()),
+        RULE_GLOB => {
+            glob_match(&rule.pattern, name)
+                || glob_match(&rule.pattern.to_lowercase(), &name.to_lowercase())
+        }
         RULE_MIME => db.is_a(mime, &rule.pattern),
         _ => false,
     }
@@ -73,7 +76,8 @@ pub fn strip_mnemonic(s: &str) -> String {
 
 /// Стартовая папка: `current_folder` → папка `current_file` → последняя папка приложения → дом.
 pub fn start_folder(req: &FilePickRequest, last: Option<PathBuf>, home: &Path) -> PathBuf {
-    let from_folder = (!req.current_folder.is_empty()).then(|| path_from_bytes(&req.current_folder));
+    let from_folder =
+        (!req.current_folder.is_empty()).then(|| path_from_bytes(&req.current_folder));
     let from_file = (!req.current_file.is_empty())
         .then(|| path_from_bytes(&req.current_file))
         .and_then(|f| f.parent().map(Path::to_path_buf));
@@ -107,11 +111,16 @@ pub fn chooser_apps<'a>(
             all.iter().find(|a| bare(a) == c)
         })
         .collect();
-    if let Some(i) = out.iter().position(|a| bare(a) == last_choice.strip_suffix(".desktop").unwrap_or(last_choice)) {
+    if let Some(i) = out
+        .iter()
+        .position(|a| bare(a) == last_choice.strip_suffix(".desktop").unwrap_or(last_choice))
+    {
         let a = out.remove(i);
         out.insert(0, a);
     }
-    out.retain(|a| q.is_empty() || a.name.to_lowercase().contains(&q) || a.id.to_lowercase().contains(&q));
+    out.retain(|a| {
+        q.is_empty() || a.name.to_lowercase().contains(&q) || a.id.to_lowercase().contains(&q)
+    });
     out
 }
 
@@ -137,7 +146,9 @@ pub fn choice_initial(c: &Choice) -> String {
     if !c.initial.is_empty() {
         return c.initial.clone();
     }
-    c.options.first().map_or_else(|| "false".to_string(), |o| o.id.clone())
+    c.options
+        .first()
+        .map_or_else(|| "false".to_string(), |o| o.id.clone())
 }
 
 /// `~/.local/state/conchy/files-picker.kdl` (или `$XDG_STATE_HOME/conchy/…`).
@@ -153,9 +164,15 @@ pub fn state_file() -> PathBuf {
 pub fn last_folder(file: &Path, app_id: &str) -> Option<PathBuf> {
     let doc: KdlDocument = std::fs::read_to_string(file).ok()?.parse().ok()?;
     doc.nodes().iter().rev().find_map(|n| {
-        let mut args = n.entries().iter().filter(|e| e.name().is_none()).map(|e| e.value());
+        let mut args = n
+            .entries()
+            .iter()
+            .filter(|e| e.name().is_none())
+            .map(|e| e.value());
         match (n.name().value(), args.next(), args.next()) {
-            ("folder", Some(KdlValue::String(a)), Some(KdlValue::String(p))) if a == app_id => Some(PathBuf::from(p)),
+            ("folder", Some(KdlValue::String(a)), Some(KdlValue::String(p))) if a == app_id => {
+                Some(PathBuf::from(p))
+            }
             _ => None,
         }
     })
@@ -163,11 +180,20 @@ pub fn last_folder(file: &Path, app_id: &str) -> Option<PathBuf> {
 
 /// Запоминает папку приложения. Пути не из UTF-8 пропускаются (KDL хранит только текст).
 pub fn remember_folder(file: &Path, app_id: &str, folder: &Path) -> std::io::Result<()> {
-    let Some(folder) = folder.to_str() else { return Ok(()) };
-    let mut doc: KdlDocument = std::fs::read_to_string(file).ok().and_then(|t| t.parse().ok()).unwrap_or_default();
+    let Some(folder) = folder.to_str() else {
+        return Ok(());
+    };
+    let mut doc: KdlDocument = std::fs::read_to_string(file)
+        .ok()
+        .and_then(|t| t.parse().ok())
+        .unwrap_or_default();
     let nodes = doc.nodes_mut();
     nodes.retain(|n| {
-        let first = n.entries().iter().find(|e| e.name().is_none()).map(|e| e.value());
+        let first = n
+            .entries()
+            .iter()
+            .find(|e| e.name().is_none())
+            .map(|e| e.value());
         !(n.name().value() == "folder" && matches!(first, Some(KdlValue::String(a)) if a == app_id))
     });
     let mut node = KdlNode::new("folder");
@@ -196,18 +222,30 @@ mod tests {
     }
 
     fn rule(kind: u32, p: &str) -> FilterRule {
-        FilterRule { kind, pattern: p.into() }
+        FilterRule {
+            kind,
+            pattern: p.into(),
+        }
     }
 
     #[test]
     fn filters_by_glob_and_mime() {
         let db = db();
-        let f = Filter { name: "Images".into(), rules: vec![rule(RULE_GLOB, "*.png"), rule(RULE_MIME, "image/jpeg")] };
+        let f = Filter {
+            name: "Images".into(),
+            rules: vec![rule(RULE_GLOB, "*.png"), rule(RULE_MIME, "image/jpeg")],
+        };
         assert!(filter_matches(&f, "a.png", "image/png", &db));
-        assert!(filter_matches(&f, "PHOTO.PNG", "image/png", &db), "регистр не важен для масок");
+        assert!(
+            filter_matches(&f, "PHOTO.PNG", "image/png", &db),
+            "регистр не важен для масок"
+        );
         assert!(filter_matches(&f, "x.jpg", "image/jpeg", &db));
         assert!(!filter_matches(&f, "x.txt", "text/plain", &db));
-        assert!(filter_matches(&Filter::default(), "anything", "x/y", &db), "пустой фильтр = всё");
+        assert!(
+            filter_matches(&Filter::default(), "anything", "x/y", &db),
+            "пустой фильтр = всё"
+        );
     }
 
     #[test]
@@ -216,16 +254,25 @@ mod tests {
             return;
         }
         let db = db();
-        let text = Filter { name: "Text".into(), rules: vec![rule(RULE_MIME, "text/plain")] };
+        let text = Filter {
+            name: "Text".into(),
+            rules: vec![rule(RULE_MIME, "text/plain")],
+        };
         // Исходники C — подкласс text/plain (и через subclasses, и по правилу text/*).
         assert!(filter_matches(&text, "main.c", "text/x-csrc", &db));
-        assert!(filter_matches(&text, "data.json", "application/json", &db), "json → text/plain по subclasses");
+        assert!(
+            filter_matches(&text, "data.json", "application/json", &db),
+            "json → text/plain по subclasses"
+        );
         assert!(!filter_matches(&text, "a.png", "image/png", &db));
     }
 
     #[test]
     fn labels() {
-        let mut r = FilePickRequest { accept_label: "_Open".into(), ..Default::default() };
+        let mut r = FilePickRequest {
+            accept_label: "_Open".into(),
+            ..Default::default()
+        };
         assert_eq!(accept_label(&r), "Open");
         r.accept_label = "Save __as".into();
         assert_eq!(accept_label(&r), "Save _as");
@@ -245,11 +292,18 @@ mod tests {
             std::fs::create_dir_all(p).unwrap();
         }
         let home = d.join("home");
-        let mut r = FilePickRequest { current_folder: path_to_bytes(&a), ..Default::default() };
+        let mut r = FilePickRequest {
+            current_folder: path_to_bytes(&a),
+            ..Default::default()
+        };
         assert_eq!(start_folder(&r, Some(last.clone()), &home), a);
         r.current_folder = path_to_bytes(&d.join("missing"));
         r.current_file = path_to_bytes(&b.join("f.txt"));
-        assert_eq!(start_folder(&r, Some(last.clone()), &home), b, "папка current_file");
+        assert_eq!(
+            start_folder(&r, Some(last.clone()), &home),
+            b,
+            "папка current_file"
+        );
         r.current_file.clear();
         assert_eq!(start_folder(&r, Some(last.clone()), &home), last);
         assert_eq!(start_folder(&r, None, &home), home);
@@ -264,10 +318,17 @@ mod tests {
         remember_folder(&f, "org.app", Path::new("/home/u/Загрузки")).unwrap();
         remember_folder(&f, "other", Path::new("/tmp")).unwrap();
         remember_folder(&f, "org.app", Path::new("/home/u/Документы")).unwrap();
-        assert_eq!(last_folder(&f, "org.app"), Some(PathBuf::from("/home/u/Документы")));
+        assert_eq!(
+            last_folder(&f, "org.app"),
+            Some(PathBuf::from("/home/u/Документы"))
+        );
         assert_eq!(last_folder(&f, "other"), Some(PathBuf::from("/tmp")));
         let text = std::fs::read_to_string(&f).unwrap();
-        assert_eq!(text.matches("org.app").count(), 1, "запись приложения одна: {text}");
+        assert_eq!(
+            text.matches("org.app").count(),
+            1,
+            "запись приложения одна: {text}"
+        );
         for i in 0..80 {
             remember_folder(&f, &format!("app{i}"), Path::new("/x")).unwrap();
         }
@@ -277,7 +338,10 @@ mod tests {
 
     #[test]
     fn save_target_validates() {
-        assert_eq!(save_target(Path::new("/tmp"), "a.txt").unwrap(), PathBuf::from("/tmp/a.txt"));
+        assert_eq!(
+            save_target(Path::new("/tmp"), "a.txt").unwrap(),
+            PathBuf::from("/tmp/a.txt")
+        );
         assert!(save_target(Path::new("/tmp"), "a/b").is_err());
         assert!(save_target(Path::new("/tmp"), "").is_err());
         assert!(save_target(Path::new("/tmp"), "..").is_err());
@@ -308,26 +372,54 @@ mod tests {
             mime_types: vec![],
             path: PathBuf::new(),
         };
-        let all = vec![app("org.a.desktop", "Alpha"), app("org.b.desktop", "Beta"), app("org.c.desktop", "Gamma")];
+        let all = vec![
+            app("org.a.desktop", "Alpha"),
+            app("org.b.desktop", "Beta"),
+            app("org.c.desktop", "Gamma"),
+        ];
         let ch = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        let names = |v: Vec<&crate::apps::App>| v.iter().map(|a| a.name.clone()).collect::<Vec<_>>();
-        assert_eq!(names(chooser_apps(&all, &ch(&["org.c", "org.a", "org.zzz"]), "", "")), ["Gamma", "Alpha"]);
-        assert_eq!(names(chooser_apps(&all, &ch(&["org.c", "org.a"]), "org.a", "")), ["Alpha", "Gamma"]);
-        assert_eq!(names(chooser_apps(&all, &ch(&["org.a", "org.b"]), "", "BET")), ["Beta"]);
+        let names =
+            |v: Vec<&crate::apps::App>| v.iter().map(|a| a.name.clone()).collect::<Vec<_>>();
+        assert_eq!(
+            names(chooser_apps(
+                &all,
+                &ch(&["org.c", "org.a", "org.zzz"]),
+                "",
+                ""
+            )),
+            ["Gamma", "Alpha"]
+        );
+        assert_eq!(
+            names(chooser_apps(&all, &ch(&["org.c", "org.a"]), "org.a", "")),
+            ["Alpha", "Gamma"]
+        );
+        assert_eq!(
+            names(chooser_apps(&all, &ch(&["org.a", "org.b"]), "", "BET")),
+            ["Beta"]
+        );
         assert!(chooser_apps(&all, &[], "", "").is_empty());
     }
 
     #[test]
     fn choice_defaults() {
-        let check = Choice { id: "c".into(), ..Default::default() };
+        let check = Choice {
+            id: "c".into(),
+            ..Default::default()
+        };
         assert_eq!(choice_initial(&check), "false");
         let combo = Choice {
             id: "e".into(),
-            options: vec![ChoiceOption { id: "u".into(), label: "UTF-8".into() }],
+            options: vec![ChoiceOption {
+                id: "u".into(),
+                label: "UTF-8".into(),
+            }],
             ..Default::default()
         };
         assert_eq!(choice_initial(&combo), "u");
-        let preset = Choice { initial: "x".into(), ..combo };
+        let preset = Choice {
+            initial: "x".into(),
+            ..combo
+        };
         assert_eq!(choice_initial(&preset), "x");
     }
 }

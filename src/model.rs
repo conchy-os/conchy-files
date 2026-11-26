@@ -40,7 +40,10 @@ impl Tree {
     pub const ROOT: NodeId = 0;
 
     pub fn from_raw(raw: RawNode) -> Self {
-        let mut tree = Tree { nodes: Vec::new(), types: Vec::new() };
+        let mut tree = Tree {
+            nodes: Vec::new(),
+            types: Vec::new(),
+        };
         let mut ext_index: HashMap<Box<str>, u16> = HashMap::new();
         let mut type_acc: Vec<TypeStat> = Vec::new();
         tree.push(raw, None, &mut ext_index, &mut type_acc);
@@ -51,7 +54,9 @@ impl Tree {
 
     /// Упорядочивает типы по размеру, выкидывает опустевшие и перенумеровывает ссылки на них.
     fn sort_types(&mut self) {
-        let mut order: Vec<u16> = (0..self.types.len() as u16).filter(|&i| self.types[i as usize].files > 0).collect();
+        let mut order: Vec<u16> = (0..self.types.len() as u16)
+            .filter(|&i| self.types[i as usize].files > 0)
+            .collect();
         order.sort_by(|&a, &b| {
             let (a, b) = (&self.types[a as usize], &self.types[b as usize]);
             b.size.cmp(&a.size).then_with(|| a.ext.cmp(&b.ext))
@@ -65,13 +70,18 @@ impl Tree {
                 *k = remap[*k as usize];
             }
         }
-        self.types = order.into_iter().map(|i| self.types[i as usize].clone()).collect();
+        self.types = order
+            .into_iter()
+            .map(|i| self.types[i as usize].clone())
+            .collect();
     }
 
     /// Убирает узел вместе с содержимым и пересчитывает размеры родителей.
     /// Сам узел остаётся в `nodes` отцепленным: его id больше нигде не встречается.
     pub fn remove(&mut self, id: NodeId) {
-        let Some(parent) = self.node(id).parent else { return };
+        let Some(parent) = self.node(id).parent else {
+            return;
+        };
         let mut stack = vec![id];
         while let Some(cur) = stack.pop() {
             let n = &self.nodes[cur as usize];
@@ -93,8 +103,12 @@ impl Tree {
 
     /// Добавляет `raw` (свежий результат [`crate::scan::scan`]) внутрь папки `parent`.
     pub fn insert(&mut self, parent: NodeId, raw: RawNode) -> NodeId {
-        let mut ext_index: HashMap<Box<str>, u16> =
-            self.types.iter().enumerate().map(|(i, t)| (t.ext.clone(), i as u16)).collect();
+        let mut ext_index: HashMap<Box<str>, u16> = self
+            .types
+            .iter()
+            .enumerate()
+            .map(|(i, t)| (t.ext.clone(), i as u16))
+            .collect();
         let mut types = std::mem::take(&mut self.types);
         let id = self.push(raw, Some(parent), &mut ext_index, &mut types);
         self.types = types;
@@ -135,14 +149,22 @@ impl Tree {
         let mut cur = Self::ROOT;
         for comp in rel.components() {
             let name = comp.as_os_str().to_string_lossy();
-            cur = *self.node(cur).children.iter().find(|&&c| *self.node(c).name == *name)?;
+            cur = *self
+                .node(cur)
+                .children
+                .iter()
+                .find(|&&c| *self.node(c).name == *name)?;
         }
         Some(cur)
     }
 
     /// Жив ли узел (не убран через [`Tree::remove`]).
     pub fn contains(&self, id: NodeId) -> bool {
-        id == Self::ROOT || self.nodes.get(id as usize).is_some_and(|n| n.parent.is_some())
+        id == Self::ROOT
+            || self
+                .nodes
+                .get(id as usize)
+                .is_some_and(|n| n.parent.is_some())
     }
 
     fn push(
@@ -169,7 +191,11 @@ impl Tree {
                 Some(&i) => i,
                 None => {
                     let i = types.len() as u16;
-                    types.push(TypeStat { ext: ext.into(), size: 0, files: 0 });
+                    types.push(TypeStat {
+                        ext: ext.into(),
+                        size: 0,
+                        files: 0,
+                    });
                     ext_index.insert(ext.into(), i);
                     i
                 }
@@ -235,7 +261,9 @@ impl Tree {
     /// Доля узла от родителя, 0..=1.
     pub fn share_of_parent(&self, id: NodeId) -> f64 {
         match self.node(id).parent {
-            Some(p) if self.node(p).size > 0 => self.node(id).size as f64 / self.node(p).size as f64,
+            Some(p) if self.node(p).size > 0 => {
+                self.node(id).size as f64 / self.node(p).size as f64
+            }
             Some(_) => 0.0,
             None => 1.0,
         }
@@ -285,7 +313,11 @@ pub fn human_size(bytes: u64) -> String {
         v /= 1024.0;
         u += 1;
     }
-    if v >= 100.0 { format!("{v:.0} {}", UNITS[u]) } else { format!("{v:.1} {}", UNITS[u]) }
+    if v >= 100.0 {
+        format!("{v:.0} {}", UNITS[u])
+    } else {
+        format!("{v:.1} {}", UNITS[u])
+    }
 }
 
 #[cfg(test)]
@@ -294,7 +326,12 @@ mod tests {
     use std::path::Path;
 
     fn file(name: &str, size: u64) -> RawNode {
-        RawNode { name: name.into(), size, alloc: size, ..Default::default() }
+        RawNode {
+            name: name.into(),
+            size,
+            alloc: size,
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -324,7 +361,10 @@ mod tests {
         assert_eq!(t.types[0].files, 2);
         let mp4 = t.node(t.node(root.children[0]).children[0]);
         assert_eq!(mp4.kind, Some(0), "индексы типов перенумерованы");
-        assert_eq!(t.path(t.node(root.children[0]).children[1]), std::path::Path::new("/r/dir/b.mp4"));
+        assert_eq!(
+            t.path(t.node(root.children[0]).children[1]),
+            std::path::Path::new("/r/dir/b.mp4")
+        );
         assert!((t.share_of_parent(root.children[0]) - 5.0 / 6.0).abs() < 1e-9);
     }
 
@@ -335,7 +375,13 @@ mod tests {
             is_dir: true,
             children: vec![
                 file("a.txt", 100),
-                RawNode { name: "d".into(), is_dir: true, size: 50, alloc: 50, children: vec![file("b.png", 50)] },
+                RawNode {
+                    name: "d".into(),
+                    is_dir: true,
+                    size: 50,
+                    alloc: 50,
+                    children: vec![file("b.png", 50)],
+                },
             ],
             size: 150,
             alloc: 150,

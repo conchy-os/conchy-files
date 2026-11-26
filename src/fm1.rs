@@ -16,7 +16,10 @@ pub struct FileManager1 {
 }
 
 fn paths(uris: Vec<String>) -> Vec<std::path::PathBuf> {
-    uris.iter().filter_map(|u| arg_to_path(u)).filter(|p| p.is_absolute()).collect()
+    uris.iter()
+        .filter_map(|u| arg_to_path(u))
+        .filter(|p| p.is_absolute())
+        .collect()
 }
 
 #[interface(name = "org.freedesktop.FileManager1")]
@@ -38,9 +41,16 @@ impl FileManager1 {
 }
 
 /// Регистрирует сервис на сессионной шине. Соединение надо держать живым.
-pub fn serve(on_request: impl Fn(Vec<Request>) + Send + Sync + 'static) -> zbus::Result<zbus::blocking::Connection> {
+pub fn serve(
+    on_request: impl Fn(Vec<Request>) + Send + Sync + 'static,
+) -> zbus::Result<zbus::blocking::Connection> {
     zbus::blocking::connection::Builder::session()?
         .name(NAME)?
-        .serve_at(PATH, FileManager1 { on_request: Box::new(on_request) })?
+        .serve_at(
+            PATH,
+            FileManager1 {
+                on_request: Box::new(on_request),
+            },
+        )?
         .build()
 }

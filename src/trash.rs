@@ -31,7 +31,10 @@ pub fn trash(path: &Path) -> io::Result<TrashedItem> {
     let meta = fs::symlink_metadata(path)?;
     let path = absolute_no_follow(path)?;
     if path.parent().is_none() {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "корень нельзя удалить в корзину"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "корень нельзя удалить в корзину",
+        ));
     }
 
     let home_trash = home_trash_dir()?;
@@ -63,9 +66,17 @@ pub fn trash(path: &Path) -> io::Result<TrashedItem> {
     // Спецификация требует сначала атомарно занять имя .trashinfo (O_EXCL),
     // и только потом переносить файл: так две программы не займут одно имя.
     for n in 1u32.. {
-        let name = if n == 1 { base.clone() } else { numbered(&base, n) };
+        let name = if n == 1 {
+            base.clone()
+        } else {
+            numbered(&base, n)
+        };
         let info_path = info.join(with_suffix(&name, ".trashinfo"));
-        let mut f = match OpenOptions::new().write(true).create_new(true).open(&info_path) {
+        let mut f = match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&info_path)
+        {
             Ok(f) => f,
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e),
@@ -85,7 +96,11 @@ pub fn trash(path: &Path) -> io::Result<TrashedItem> {
             let _ = fs::remove_file(&info_path);
             return Err(e);
         }
-        return Ok(TrashedItem { original: path, file: file_path, info: info_path });
+        return Ok(TrashedItem {
+            original: path,
+            file: file_path,
+            info: info_path,
+        });
     }
     unreachable!()
 }
@@ -128,23 +143,40 @@ pub fn list(topdirs: &[PathBuf]) -> Vec<Listed> {
     }
     let mut out = Vec::new();
     for (dir, top) in dirs {
-        let Ok(entries) = fs::read_dir(dir.join("info")) else { continue };
+        let Ok(entries) = fs::read_dir(dir.join("info")) else {
+            continue;
+        };
         for e in entries.flatten() {
             let info = e.path();
-            let Some(stem) = info.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".trashinfo")) else {
+            let Some(stem) = info
+                .file_name()
+                .and_then(|n| n.to_str())
+                .and_then(|n| n.strip_suffix(".trashinfo"))
+            else {
                 continue;
             };
             let file = dir.join("files").join(stem);
             if fs::symlink_metadata(&file).is_err() {
                 continue;
             }
-            let Ok(body) = fs::read_to_string(&info) else { continue };
-            let Some((path, deleted)) = parse_info(&body) else { continue };
+            let Ok(body) = fs::read_to_string(&info) else {
+                continue;
+            };
+            let Some((path, deleted)) = parse_info(&body) else {
+                continue;
+            };
             let original = match &top {
                 Some(t) if path.is_relative() => t.join(path),
                 _ => path,
             };
-            out.push(Listed { item: TrashedItem { original, file, info }, deleted });
+            out.push(Listed {
+                item: TrashedItem {
+                    original,
+                    file,
+                    info,
+                },
+                deleted,
+            });
         }
     }
     out
@@ -179,8 +211,14 @@ fn parse_info(body: &str) -> Option<(PathBuf, i64)> {
 /// `2026-11-12T10:41:05` в местном времени → секунды Unix.
 fn parse_local_time(s: &str) -> Option<i64> {
     let (date, time) = s.split_once('T')?;
-    let d: Vec<i32> = date.split('-').map(|x| x.parse().ok()).collect::<Option<_>>()?;
-    let t: Vec<i32> = time.split(':').map(|x| x.parse().ok()).collect::<Option<_>>()?;
+    let d: Vec<i32> = date
+        .split('-')
+        .map(|x| x.parse().ok())
+        .collect::<Option<_>>()?;
+    let t: Vec<i32> = time
+        .split(':')
+        .map(|x| x.parse().ok())
+        .collect::<Option<_>>()?;
     if d.len() != 3 || t.len() < 2 {
         return None;
     }
@@ -318,8 +356,10 @@ mod tests {
 
     #[test]
     fn encodes_paths() {
-        assert_eq!(percent_encode("/home/u/Мои файлы/a b.txt".as_bytes()),
-            "/home/u/%D0%9C%D0%BE%D0%B8%20%D1%84%D0%B0%D0%B9%D0%BB%D1%8B/a%20b.txt");
+        assert_eq!(
+            percent_encode("/home/u/Мои файлы/a b.txt".as_bytes()),
+            "/home/u/%D0%9C%D0%BE%D0%B8%20%D1%84%D0%B0%D0%B9%D0%BB%D1%8B/a%20b.txt"
+        );
     }
 
     #[test]
@@ -336,15 +376,26 @@ mod tests {
         let b = trash(&base.join("data/f.txt")).unwrap();
         assert!(!base.join("data/f.txt").exists());
         assert_eq!(a.file.file_name().unwrap(), "f.txt");
-        assert_eq!(b.file.file_name().unwrap(), "f.txt.2", "одинаковые имена не затирают друг друга");
+        assert_eq!(
+            b.file.file_name().unwrap(),
+            "f.txt.2",
+            "одинаковые имена не затирают друг друга"
+        );
         let info = fs::read_to_string(&a.info).unwrap();
         assert!(info.starts_with("[Trash Info]\nPath=/"), "{info}");
         assert!(info.contains("sub/f.txt\nDeletionDate=20"), "{info}");
 
         let listed = list(&[]);
-        let la = listed.iter().find(|l| l.item == a).expect("в списке корзины");
+        let la = listed
+            .iter()
+            .find(|l| l.item == a)
+            .expect("в списке корзины");
         assert!(la.deleted > 0, "дата удаления разобрана");
-        assert_eq!(la.item.original, base.join("data/sub/f.txt"), "путь раскодирован");
+        assert_eq!(
+            la.item.original,
+            base.join("data/sub/f.txt"),
+            "путь раскодирован"
+        );
 
         restore(&b).unwrap();
         assert_eq!(fs::read(base.join("data/f.txt")).unwrap(), b"other");
@@ -352,7 +403,10 @@ mod tests {
         assert!(!b.info.exists());
         // Место занято: не перезаписываем.
         fs::write(base.join("data/sub/f.txt"), b"new").unwrap();
-        assert_eq!(restore(&a).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(
+            restore(&a).unwrap_err().kind(),
+            io::ErrorKind::AlreadyExists
+        );
 
         fs::remove_dir_all(&base).unwrap();
     }

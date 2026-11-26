@@ -5,7 +5,9 @@ use std::path::PathBuf;
 
 use conchy_files::places::{self, Target};
 use conchy_files::remote::{self, MountError, Remote};
-use gpui::{AnyElement, ClickEvent, Context, MouseButton, MouseDownEvent, div, prelude::*, px, rgb};
+use gpui::{
+    AnyElement, ClickEvent, Context, MouseButton, MouseDownEvent, div, prelude::*, px, rgb,
+};
 
 use super::dialogs::Dialog;
 use super::field::TextField;
@@ -15,7 +17,12 @@ use super::{BORDER, FilesWindow, TEXT};
 impl FilesWindow {
     /// Подключает сетевой ресурс (в фоне) и открывает его. Пароль спрашивается,
     /// только если без него не пустили (ключи SSH и агент пробуются первыми).
-    pub(super) fn mount_remote(&mut self, r: Remote, password: Option<String>, cx: &mut Context<Self>) {
+    pub(super) fn mount_remote(
+        &mut self,
+        r: Remote,
+        password: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         self.notice(format!("Подключение к {}…", r.label()), cx);
         let tried_password = password.is_some();
         let job = cx.background_executor().spawn({
@@ -63,7 +70,10 @@ impl FilesWindow {
             let _ = this.update(cx, |this, cx| {
                 this.remotes = remote::mounted();
                 if let Err(e) = res {
-                    this.dialog = Some(Dialog::Errors { title: "Не удалось отключить сетевую папку".into(), errors: vec![(mp, e)] });
+                    this.dialog = Some(Dialog::Errors {
+                        title: "Не удалось отключить сетевую папку".into(),
+                        errors: vec![(mp, e)],
+                    });
                 }
                 cx.notify();
             });
@@ -78,19 +88,33 @@ impl FilesWindow {
             .iter()
             .enumerate()
             .map(|(i, mp)| {
-                let name = mp.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let name = mp
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
                 // «sftp-ivan@server» → «ivan@server», схема уходит в подсказку.
                 let (scheme, label) = name.split_once('-').unwrap_or(("", &name));
                 let label = label.replace('_', "/");
                 let target = Target::Dir(mp.clone());
                 let active = cur.as_ref().is_some_and(|c| c.starts_with(mp));
                 let path = mp.clone();
-                let icon_path = conchy_files::icons::icons().lookup(&["folder-remote", "network-server", "folder"], 16);
+                let icon_path = conchy_files::icons::icons()
+                    .lookup(&["folder-remote", "network-server", "folder"], 16);
                 side_row(("remote", i), active)
                     .tooltip(tooltip(format!("{scheme}://{label}\n{}", mp.display())))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.navigate(target.clone(), cx)))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.navigate(target.clone(), cx)
+                    }))
                     .child(icon(icon_path.as_ref(), 16.))
-                    .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().child(label))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .whitespace_nowrap()
+                            .child(label),
+                    )
                     .child(
                         div()
                             .id(("unmount", i))

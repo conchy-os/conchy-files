@@ -12,7 +12,9 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use conchy_files::model::human_size;
-use conchy_files::ops::{self, Answer, Asker, Conflict, JobProgress, Mode, Outcome, Record, Resolution};
+use conchy_files::ops::{
+    self, Answer, Asker, Conflict, JobProgress, Mode, Outcome, Record, Resolution,
+};
 use conchy_files::places::Target;
 use conchy_files::trash::TrashedItem;
 use gpui::{ClipboardItem, Context, Pixels, Point, Task, Timer};
@@ -89,7 +91,9 @@ pub(super) struct Job {
 pub(super) enum JobKind {
     Normal,
     /// Вставка; после успешного переноса буфер очищается, как в Thunar.
-    Paste { cut: bool },
+    Paste {
+        cut: bool,
+    },
     /// Отмена этой записи; обратная запись уходит в стек «Повторить».
     Undo(Record),
     /// Повтор (отмена отмены); обратная запись возвращается в стек «Отменить».
@@ -102,9 +106,17 @@ struct UiAsker(mpsc::Sender<ConflictRequest>);
 
 impl Asker for UiAsker {
     fn ask(&self, c: &Conflict) -> Answer {
-        let cancel = Answer { resolution: Resolution::Cancel, apply_to_all: false };
+        let cancel = Answer {
+            resolution: Resolution::Cancel,
+            apply_to_all: false,
+        };
         let (tx, rx) = mpsc::channel();
-        let req = ConflictRequest { conflict: c.clone(), dst_info: describe(&c.dst), src_info: describe(&c.src), reply: tx };
+        let req = ConflictRequest {
+            conflict: c.clone(),
+            dst_info: describe(&c.dst),
+            src_info: describe(&c.src),
+            reply: tx,
+        };
         if self.0.send(req).is_err() {
             return cancel;
         }
@@ -115,12 +127,16 @@ impl Asker for UiAsker {
 
 /// «Размер: 1.5 МБ · Изменён: 12.11.2026 10:41» (для папки — число элементов).
 fn describe(path: &Path) -> String {
-    let Ok(meta) = fs::symlink_metadata(path) else { return String::new() };
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return String::new();
+    };
     let what = if meta.is_dir() {
         let n = fs::read_dir(path).map(|d| d.count()).unwrap_or(0);
         format!("Папка, {}", super::items_label(n as u64))
     } else if meta.file_type().is_symlink() {
-        let target = fs::read_link(path).map(|t| t.display().to_string()).unwrap_or_default();
+        let target = fs::read_link(path)
+            .map(|t| t.display().to_string())
+            .unwrap_or_default();
         format!("Ссылка → {target}")
     } else {
         format!("Размер: {}", human_size(meta.len()))
@@ -135,7 +151,13 @@ impl FilesWindow {
         if self.pick.is_some()
             && !matches!(
                 cmd,
-                Cmd::Open | Cmd::Copy | Cmd::NewFolder | Cmd::CopyPath | Cmd::ToggleHidden | Cmd::SelectAll | Cmd::View(_)
+                Cmd::Open
+                    | Cmd::Copy
+                    | Cmd::NewFolder
+                    | Cmd::CopyPath
+                    | Cmd::ToggleHidden
+                    | Cmd::SelectAll
+                    | Cmd::View(_)
             )
         {
             return;
@@ -154,15 +176,25 @@ impl FilesWindow {
                 self.open_with_dialog(files, cx);
             }
             Cmd::OpenTerminal => self.open_terminal(cx),
-            Cmd::Cut | Cmd::Copy if trash => self.notice("Из корзины файлы можно только восстановить", cx),
+            Cmd::Cut | Cmd::Copy if trash => {
+                self.notice("Из корзины файлы можно только восстановить", cx)
+            }
             Cmd::Cut | Cmd::Copy => {
                 let paths = self.target_paths();
                 if paths.is_empty() {
                     return self.notice("Ничего не выделено", cx);
                 }
-                let mode = if cmd == Cmd::Cut { Mode::Move } else { Mode::Copy };
+                let mode = if cmd == Cmd::Cut {
+                    Mode::Move
+                } else {
+                    Mode::Copy
+                };
                 cx.write_to_clipboard(ClipboardItem::new_string(join_paths(&paths)));
-                let verb = if mode == Mode::Move { "Вырезано" } else { "Скопировано" };
+                let verb = if mode == Mode::Move {
+                    "Вырезано"
+                } else {
+                    "Скопировано"
+                };
                 self.notice(format!("{verb} в буфер: {}", count_label(&paths)), cx);
                 self.clipboard = Some(Clip { mode, paths });
             }
@@ -170,7 +202,9 @@ impl FilesWindow {
                 let dest = if cmd == Cmd::PasteInto {
                     let rows = self.selected_rows();
                     match rows[..] {
-                        [ix] if self.rows[ix].entry.is_dir => Some(self.rows[ix].entry.path.clone()),
+                        [ix] if self.rows[ix].entry.is_dir => {
+                            Some(self.rows[ix].entry.path.clone())
+                        }
                         _ => None,
                     }
                 } else {
@@ -197,9 +231,15 @@ impl FilesWindow {
                 });
             }
             Cmd::NewFolder | Cmd::NewFile => {
-                let Some(parent) = self.current_dir().map(Path::to_path_buf) else { return };
+                let Some(parent) = self.current_dir().map(Path::to_path_buf) else {
+                    return;
+                };
                 let is_dir = cmd == Cmd::NewFolder;
-                let default = if is_dir { "Новая папка" } else { "Новый файл" };
+                let default = if is_dir {
+                    "Новая папка"
+                } else {
+                    "Новый файл"
+                };
                 let name = ops::next_new_name(&parent, default, is_dir);
                 let len = name.len();
                 self.dialog = Some(Dialog::Name {
@@ -213,7 +253,12 @@ impl FilesWindow {
             Cmd::Trash => {
                 let paths = self.target_paths();
                 if !paths.is_empty() {
-                    self.run_job("Перемещение в корзину", JobKind::Normal, cx, move |p, _| ops::trash_all(&paths, p));
+                    self.run_job(
+                        "Перемещение в корзину",
+                        JobKind::Normal,
+                        cx,
+                        move |p, _| ops::trash_all(&paths, p),
+                    );
                 }
             }
             Cmd::Delete => {
@@ -223,7 +268,9 @@ impl FilesWindow {
                         let title = delete_title(items.len(), self.selected_name());
                         self.dialog = Some(Dialog::Confirm {
                             title,
-                            body: "Элементы будут удалены из корзины, восстановить их будет нельзя.".into(),
+                            body:
+                                "Элементы будут удалены из корзины, восстановить их будет нельзя."
+                                    .into(),
                             ok: "Удалить",
                             action: ConfirmAction::Erase(items),
                         });
@@ -234,7 +281,8 @@ impl FilesWindow {
                         let title = delete_title(paths.len(), self.selected_name());
                         self.dialog = Some(Dialog::Confirm {
                             title,
-                            body: "Элементы не попадут в корзину, восстановить их будет нельзя.".into(),
+                            body: "Элементы не попадут в корзину, восстановить их будет нельзя."
+                                .into(),
                             ok: "Удалить",
                             action: ConfirmAction::Delete(paths),
                         });
@@ -244,7 +292,12 @@ impl FilesWindow {
             Cmd::Restore => {
                 let items = self.trash_items(true);
                 if !items.is_empty() {
-                    self.run_job("Восстановление", JobKind::NoUndo, cx, move |p, _| ops::restore_all(&items, p));
+                    self.run_job(
+                        "Восстановление",
+                        JobKind::NoUndo,
+                        cx,
+                        move |p, _| ops::restore_all(&items, p),
+                    );
                 }
             }
             Cmd::EmptyTrash => {
@@ -254,7 +307,10 @@ impl FilesWindow {
                 }
                 self.dialog = Some(Dialog::Confirm {
                     title: "Удалить всё из корзины?".into(),
-                    body: format!("{} будут удалены насовсем.", super::items_label(items.len() as u64)),
+                    body: format!(
+                        "{} будут удалены насовсем.",
+                        super::items_label(items.len() as u64)
+                    ),
                     ok: "Очистить корзину",
                     action: ConfirmAction::Erase(items),
                 });
@@ -283,11 +339,26 @@ impl FilesWindow {
             }
             Cmd::CopyPath => {
                 let paths: Vec<PathBuf> = if trash {
-                    self.selected_rows().iter().filter_map(|&i| self.rows[i].entry.trash.as_ref().map(|t| t.original.clone())).collect()
+                    self.selected_rows()
+                        .iter()
+                        .filter_map(|&i| {
+                            self.rows[i]
+                                .entry
+                                .trash
+                                .as_ref()
+                                .map(|t| t.original.clone())
+                        })
+                        .collect()
                 } else {
                     self.target_paths()
                 };
-                let paths = if paths.is_empty() { self.current_dir().map(|d| vec![d.to_path_buf()]).unwrap_or_default() } else { paths };
+                let paths = if paths.is_empty() {
+                    self.current_dir()
+                        .map(|d| vec![d.to_path_buf()])
+                        .unwrap_or_default()
+                } else {
+                    paths
+                };
                 if !paths.is_empty() {
                     cx.write_to_clipboard(ClipboardItem::new_string(join_paths(&paths)));
                     self.notice("Путь скопирован", cx);
@@ -298,15 +369,22 @@ impl FilesWindow {
             Cmd::ShowPanel => self.show_panel(cx),
             Cmd::View(mode) => self.set_view(mode, cx),
             Cmd::Custom(i) => {
-                let Some(a) = self.custom.get(i).cloned() else { return };
-                let cwd = self.current_dir().map(Path::to_path_buf).unwrap_or_else(conchy_files::places::home);
+                let Some(a) = self.custom.get(i).cloned() else {
+                    return;
+                };
+                let cwd = self
+                    .current_dir()
+                    .map(Path::to_path_buf)
+                    .unwrap_or_else(conchy_files::places::home);
                 let paths = std::mem::take(&mut self.menu_targets);
                 if let Err(e) = a.run(&paths, &cwd) {
                     self.notice(format!("«{}» не запустилось: {e}", a.name), cx);
                 }
             }
             Cmd::TogglePanel => self.toggle_panel(cx),
-            Cmd::OpenDevice(_) | Cmd::Mount(_) | Cmd::Unmount(_) | Cmd::Eject(_) => self.device_cmd(cmd, cx),
+            Cmd::OpenDevice(_) | Cmd::Mount(_) | Cmd::Unmount(_) | Cmd::Eject(_) => {
+                self.device_cmd(cmd, cx)
+            }
         }
         cx.notify();
     }
@@ -315,14 +393,23 @@ impl FilesWindow {
         // Свой буфер, а если он пуст — пути из системного (например, из терминала).
         let clip = self.clipboard.clone().or_else(|| {
             let text = cx.read_from_clipboard()?.text()?;
-            Some(Clip { mode: Mode::Copy, paths: parse_paths(&text)? })
+            Some(Clip {
+                mode: Mode::Copy,
+                paths: parse_paths(&text)?,
+            })
         });
         let Some(clip) = clip else {
             return self.notice("Буфер обмена пуст", cx);
         };
         let cut = clip.mode == Mode::Move;
-        let title = if cut { "Перемещение" } else { "Копирование" };
-        self.run_job(title, JobKind::Paste { cut }, cx, move |p, a| ops::transfer(clip.mode, &clip.paths, &dest, p, a));
+        let title = if cut {
+            "Перемещение"
+        } else {
+            "Копирование"
+        };
+        self.run_job(title, JobKind::Paste { cut }, cx, move |p, a| {
+            ops::transfer(clip.mode, &clip.paths, &dest, p, a)
+        });
     }
 
     fn open_terminal(&mut self, cx: &mut Context<Self>) {
@@ -338,23 +425,37 @@ impl FilesWindow {
                     self.notice(format!("Не удалось запустить {t}: {e}"), cx);
                 }
             }
-            None => self.notice("Терминал не найден: укажите terminal.command в files.kdl", cx),
+            None => self.notice(
+                "Терминал не найден: укажите terminal.command в files.kdl",
+                cx,
+            ),
         }
     }
 
     /// Пути выделенных элементов в порядке показа.
     pub(super) fn target_paths(&self) -> Vec<PathBuf> {
-        self.selected_rows().into_iter().map(|i| self.rows[i].entry.path.clone()).collect()
+        self.selected_rows()
+            .into_iter()
+            .map(|i| self.rows[i].entry.path.clone())
+            .collect()
     }
 
     /// Записи корзины: выделенные или все.
     fn trash_items(&self, only_selected: bool) -> Vec<TrashedItem> {
-        let ids: Vec<usize> = if only_selected { self.selected_rows() } else { (0..self.rows.len()).collect() };
+        let ids: Vec<usize> = if only_selected {
+            self.selected_rows()
+        } else {
+            (0..self.rows.len()).collect()
+        };
         ids.into_iter()
             .filter_map(|i| {
                 let e = &self.rows[i].entry;
                 let t = e.trash.as_ref()?;
-                Some(TrashedItem { original: t.original.clone(), file: e.path.clone(), info: t.info.clone() })
+                Some(TrashedItem {
+                    original: t.original.clone(),
+                    file: e.path.clone(),
+                    info: t.info.clone(),
+                })
             })
             .collect()
     }
@@ -377,42 +478,92 @@ impl FilesWindow {
                 None,
                 Some(MenuItem::new("Удалить насовсем…", "Delete", Cmd::Delete, true).danger()),
                 None,
-                Some(MenuItem::new("Копировать исходный путь", "", Cmd::CopyPath, true)),
+                Some(MenuItem::new(
+                    "Копировать исходный путь",
+                    "",
+                    Cmd::CopyPath,
+                    true,
+                )),
             ]
         } else {
             // Как в Thunar: «Открыть в «Программа»», ещё пара подходящих и «Открыть с помощью…».
-            let files: Vec<PathBuf> = rows.iter().filter(|&&i| !self.rows[i].entry.is_dir).map(|&i| self.rows[i].entry.path.clone()).collect();
+            let files: Vec<PathBuf> = rows
+                .iter()
+                .filter(|&&i| !self.rows[i].entry.is_dir)
+                .map(|&i| self.rows[i].entry.path.clone())
+                .collect();
             let only_files = files.len() == rows.len();
-            self.menu_apps = if only_files { self.menu_apps_for(&files) } else { Vec::new() };
+            self.menu_apps = if only_files {
+                self.menu_apps_for(&files)
+            } else {
+                Vec::new()
+            };
             let open_label = match self.menu_apps.first() {
                 Some(app) => format!("Открыть в «{}»", app.name),
                 None => "Открыть".into(),
             };
             let mut items = vec![Some(MenuItem::new(open_label, "Enter", Cmd::Open, true))];
             for (i, app) in self.menu_apps.iter().enumerate().skip(1).take(2) {
-                items.push(Some(MenuItem::new(format!("Открыть в «{}»", app.name), "", Cmd::OpenWith(i), true)));
+                items.push(Some(MenuItem::new(
+                    format!("Открыть в «{}»", app.name),
+                    "",
+                    Cmd::OpenWith(i),
+                    true,
+                )));
             }
             if only_files {
-                items.push(Some(MenuItem::new("Открыть с помощью другой программы…", "", Cmd::OpenWithDialog, true)));
+                items.push(Some(MenuItem::new(
+                    "Открыть с помощью другой программы…",
+                    "",
+                    Cmd::OpenWithDialog,
+                    true,
+                )));
             }
             items.extend(vec![
-                single_dir.then(|| MenuItem::new("Открыть терминал здесь", "", Cmd::OpenTerminal, true)),
+                single_dir
+                    .then(|| MenuItem::new("Открыть терминал здесь", "", Cmd::OpenTerminal, true)),
                 None,
                 Some(MenuItem::new("Вырезать", "Ctrl+X", Cmd::Cut, true)),
                 Some(MenuItem::new("Копировать", "Ctrl+C", Cmd::Copy, true)),
-                single_dir.then(|| MenuItem::new("Вставить в папку", "", Cmd::PasteInto, self.clipboard.is_some())),
+                single_dir.then(|| {
+                    MenuItem::new(
+                        "Вставить в папку",
+                        "",
+                        Cmd::PasteInto,
+                        self.clipboard.is_some(),
+                    )
+                }),
                 None,
                 Some(MenuItem::new("В корзину", "Delete", Cmd::Trash, true)),
-                Some(MenuItem::new("Удалить насовсем…", "Shift+Delete", Cmd::Delete, true).danger()),
+                Some(
+                    MenuItem::new("Удалить насовсем…", "Shift+Delete", Cmd::Delete, true).danger(),
+                ),
                 None,
                 Some(MenuItem::new("Переименовать…", "F2", Cmd::Rename, single)),
                 Some(MenuItem::new("Копировать путь", "", Cmd::CopyPath, true)),
                 None,
-                Some(MenuItem::new(if single_dir { "Анализ места" } else { "Свойства" }, "Alt+Enter", Cmd::ShowPanel, true)),
+                Some(MenuItem::new(
+                    if single_dir {
+                        "Анализ места"
+                    } else {
+                        "Свойства"
+                    },
+                    "Alt+Enter",
+                    Cmd::ShowPanel,
+                    true,
+                )),
             ]);
             // Пользовательские действия из files.kdl, подходящие ко всему выделенному.
-            let sel: Vec<(PathBuf, bool, String)> =
-                rows.iter().map(|&i| (self.rows[i].entry.path.clone(), self.rows[i].entry.is_dir, self.rows[i].entry.mime.clone())).collect();
+            let sel: Vec<(PathBuf, bool, String)> = rows
+                .iter()
+                .map(|&i| {
+                    (
+                        self.rows[i].entry.path.clone(),
+                        self.rows[i].entry.is_dir,
+                        self.rows[i].entry.mime.clone(),
+                    )
+                })
+                .collect();
             let custom: Vec<Option<MenuItem>> = self
                 .custom
                 .iter()
@@ -427,47 +578,117 @@ impl FilesWindow {
             self.menu_targets = sel.into_iter().map(|(p, ..)| p).collect();
             items
         };
-        self.menu = Some(Menu { pos, items: compact(self.pick_menu(items)) });
+        self.menu = Some(Menu {
+            pos,
+            items: compact(self.pick_menu(items)),
+        });
         cx.notify();
     }
 
     /// Меню папки (правый щелчок по пустому месту).
     pub(super) fn open_folder_menu(&mut self, pos: Point<Pixels>, cx: &mut Context<Self>) {
         let items = if self.in_trash() {
-            vec![Some(MenuItem::new("Очистить корзину…", "", Cmd::EmptyTrash, !self.rows.is_empty()).danger())]
+            vec![Some(
+                MenuItem::new(
+                    "Очистить корзину…",
+                    "",
+                    Cmd::EmptyTrash,
+                    !self.rows.is_empty(),
+                )
+                .danger(),
+            )]
         } else {
-            let undo = self.undo.last().map(|r| format!("Отменить {}", r.describe()));
+            let undo = self
+                .undo
+                .last()
+                .map(|r| format!("Отменить {}", r.describe()));
             vec![
-                Some(MenuItem::new("Создать папку…", "Ctrl+Shift+N", Cmd::NewFolder, true)),
-                Some(MenuItem::new("Создать пустой файл…", "", Cmd::NewFile, true)),
+                Some(MenuItem::new(
+                    "Создать папку…",
+                    "Ctrl+Shift+N",
+                    Cmd::NewFolder,
+                    true,
+                )),
+                Some(MenuItem::new(
+                    "Создать пустой файл…",
+                    "",
+                    Cmd::NewFile,
+                    true,
+                )),
                 None,
-                Some(MenuItem::new("Вставить", "Ctrl+V", Cmd::Paste, self.clipboard.is_some())),
+                Some(MenuItem::new(
+                    "Вставить",
+                    "Ctrl+V",
+                    Cmd::Paste,
+                    self.clipboard.is_some(),
+                )),
                 None,
-                Some(MenuItem::new("Открыть терминал здесь", "", Cmd::OpenTerminal, true)),
+                Some(MenuItem::new(
+                    "Открыть терминал здесь",
+                    "",
+                    Cmd::OpenTerminal,
+                    true,
+                )),
                 Some(MenuItem::new("Копировать путь", "", Cmd::CopyPath, true)),
                 None,
-                Some(MenuItem::new("Выделить всё", "Ctrl+A", Cmd::SelectAll, !self.visible.is_empty())),
-                None,
-                Some(MenuItem::new("Вид: значки", "Ctrl+1", Cmd::View(super::grid::ViewMode::Icons), self.view_mode != super::grid::ViewMode::Icons)),
-                Some(MenuItem::new("Вид: подробно", "Ctrl+2", Cmd::View(super::grid::ViewMode::List), self.view_mode != super::grid::ViewMode::List)),
-                Some(MenuItem::new("Вид: компактный", "Ctrl+3", Cmd::View(super::grid::ViewMode::Compact), self.view_mode != super::grid::ViewMode::Compact)),
                 Some(MenuItem::new(
-                    if self.show_hidden { "Не показывать скрытые" } else { "Показать скрытые" },
+                    "Выделить всё",
+                    "Ctrl+A",
+                    Cmd::SelectAll,
+                    !self.visible.is_empty(),
+                )),
+                None,
+                Some(MenuItem::new(
+                    "Вид: значки",
+                    "Ctrl+1",
+                    Cmd::View(super::grid::ViewMode::Icons),
+                    self.view_mode != super::grid::ViewMode::Icons,
+                )),
+                Some(MenuItem::new(
+                    "Вид: подробно",
+                    "Ctrl+2",
+                    Cmd::View(super::grid::ViewMode::List),
+                    self.view_mode != super::grid::ViewMode::List,
+                )),
+                Some(MenuItem::new(
+                    "Вид: компактный",
+                    "Ctrl+3",
+                    Cmd::View(super::grid::ViewMode::Compact),
+                    self.view_mode != super::grid::ViewMode::Compact,
+                )),
+                Some(MenuItem::new(
+                    if self.show_hidden {
+                        "Не показывать скрытые"
+                    } else {
+                        "Показать скрытые"
+                    },
                     "Ctrl+H",
                     Cmd::ToggleHidden,
                     true,
                 )),
                 None,
-                Some(MenuItem::new(undo.clone().unwrap_or_else(|| "Отменить".into()), "Ctrl+Z", Cmd::Undo, undo.is_some())),
                 Some(MenuItem::new(
-                    self.redo.last().map(|r| format!("Повторить {}", r.describe())).unwrap_or_else(|| "Повторить".into()),
+                    undo.clone().unwrap_or_else(|| "Отменить".into()),
+                    "Ctrl+Z",
+                    Cmd::Undo,
+                    undo.is_some(),
+                )),
+                Some(MenuItem::new(
+                    self.redo
+                        .last()
+                        .map(|r| format!("Повторить {}", r.describe()))
+                        .unwrap_or_else(|| "Повторить".into()),
                     "Ctrl+Shift+Z",
                     Cmd::Redo,
                     !self.redo.is_empty(),
                 )),
                 None,
                 Some(MenuItem::new(
-                    if self.config.panel_visible { "Скрыть панель анализа" } else { "Анализ места" },
+                    if self.config.panel_visible {
+                        "Скрыть панель анализа"
+                    } else {
+                        "Анализ места"
+                    },
                     "Ctrl+I",
                     Cmd::TogglePanel,
                     true,
@@ -490,7 +711,10 @@ impl FilesWindow {
             }
             self.menu_targets = vec![cwd];
         }
-        self.menu = Some(Menu { pos, items: compact(self.pick_menu(items)) });
+        self.menu = Some(Menu {
+            pos,
+            items: compact(self.pick_menu(items)),
+        });
         cx.notify();
     }
 
@@ -505,7 +729,10 @@ impl FilesWindow {
     }
 
     pub(super) fn current_notice(&self) -> Option<&str> {
-        self.notice.as_ref().filter(|(_, at)| at.elapsed() < NOTICE_TTL).map(|(s, _)| s.as_str())
+        self.notice
+            .as_ref()
+            .filter(|(_, at)| at.elapsed() < NOTICE_TTL)
+            .map(|(s, _)| s.as_str())
     }
 
     pub(super) fn cancel_job(&mut self) {
@@ -543,7 +770,12 @@ impl FilesWindow {
                 cx.notify();
             });
         });
-        self.job = Some(Job { title: title.into(), progress, conflicts: rx, _task: task });
+        self.job = Some(Job {
+            title: title.into(),
+            progress,
+            conflicts: rx,
+            _task: task,
+        });
 
         // Пока операция идёт: перерисовываем прогресс и забираем вопросы о конфликтах.
         cx.spawn(async move |this, cx| {
@@ -552,10 +784,13 @@ impl FilesWindow {
                 let running = this
                     .update(cx, |this, cx| {
                         let Some(job) = &this.job else { return false };
-                        if this.dialog.is_none() {
-                            if let Ok(req) = job.conflicts.try_recv() {
-                                this.dialog = Some(Dialog::Conflict { req, apply_all: false });
-                            }
+                        if this.dialog.is_none()
+                            && let Ok(req) = job.conflicts.try_recv()
+                        {
+                            this.dialog = Some(Dialog::Conflict {
+                                req,
+                                apply_all: false,
+                            });
                         }
                         cx.notify();
                         true
@@ -580,15 +815,18 @@ impl FilesWindow {
         // Деревья анализа места обновляем точечно, без полного пересканирования.
         self.patch_analyses(out.touched.clone(), cx);
         let here: Vec<PathBuf> = match &self.location {
-            Target::Dir(d) => select.into_iter().filter(|p| p.parent() == Some(d.as_path())).collect(),
+            Target::Dir(d) => select
+                .into_iter()
+                .filter(|p| p.parent() == Some(d.as_path()))
+                .collect(),
             Target::Trash => Vec::new(),
         };
         self.load(here, cx);
 
-        if let JobKind::Paste { cut: true } = kind {
-            if out.record.is_some() {
-                self.clipboard = None;
-            }
+        if let JobKind::Paste { cut: true } = kind
+            && out.record.is_some()
+        {
+            self.clipboard = None;
         }
         if let Some(r) = out.record {
             match kind {
@@ -606,7 +844,10 @@ impl FilesWindow {
             }
         }
         if !out.errors.is_empty() {
-            self.dialog = Some(Dialog::Errors { title: format!("{title}: не всё получилось"), errors: out.errors });
+            self.dialog = Some(Dialog::Errors {
+                title: format!("{title}: не всё получилось"),
+                errors: out.errors,
+            });
         } else if out.cancelled {
             self.notice(format!("{title}: прервано"), cx);
         } else {
@@ -640,14 +881,27 @@ fn delete_title(n: usize, single: Option<String>) -> String {
 
 /// Программа-терминал: из `files.kdl`, иначе `$TERMINAL`, иначе первый найденный из известных.
 pub(super) fn terminal(configured: Option<String>) -> Option<String> {
-    if let Some(t) = configured.or_else(|| std::env::var("TERMINAL").ok()).filter(|t| !t.trim().is_empty()) {
+    if let Some(t) = configured
+        .or_else(|| std::env::var("TERMINAL").ok())
+        .filter(|t| !t.trim().is_empty())
+    {
         return Some(t);
     }
     let path = std::env::var_os("PATH")?;
-    ["foot", "alacritty", "kitty", "wezterm", "ghostty", "konsole", "gnome-terminal", "xfce4-terminal", "xterm"]
-        .into_iter()
-        .find(|t| std::env::split_paths(&path).any(|d| d.join(t).is_file()))
-        .map(String::from)
+    [
+        "foot",
+        "alacritty",
+        "kitty",
+        "wezterm",
+        "ghostty",
+        "konsole",
+        "gnome-terminal",
+        "xfce4-terminal",
+        "xterm",
+    ]
+    .into_iter()
+    .find(|t| std::env::split_paths(&path).any(|d| d.join(t).is_file()))
+    .map(String::from)
 }
 
 /// Что выделить после операции: то, что появилось.
@@ -663,7 +917,11 @@ fn new_paths(r: &Record) -> Vec<PathBuf> {
 }
 
 fn join_paths(paths: &[PathBuf]) -> String {
-    paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join("\n")
+    paths
+        .iter()
+        .map(|p| p.display().to_string())
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn count_label(paths: &[PathBuf]) -> String {
@@ -677,9 +935,15 @@ fn count_label(paths: &[PathBuf]) -> String {
 fn parse_paths(text: &str) -> Option<Vec<PathBuf>> {
     use std::os::unix::ffi::OsStringExt;
     let mut out = Vec::new();
-    for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+    for line in text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+    {
         let p = match line.strip_prefix("file://") {
-            Some(rest) => PathBuf::from(std::ffi::OsString::from_vec(conchy_files::percent_decode(rest))),
+            Some(rest) => PathBuf::from(std::ffi::OsString::from_vec(
+                conchy_files::percent_decode(rest),
+            )),
             None => PathBuf::from(line),
         };
         if !p.is_absolute() || fs::symlink_metadata(&p).is_err() {
@@ -698,7 +962,10 @@ mod tests {
     fn parses_clipboard_paths() {
         assert_eq!(conchy_files::percent_decode("/tmp/a%20b"), b"/tmp/a b");
         assert_eq!(conchy_files::percent_decode("/x%2"), b"/x%2");
-        assert_eq!(parse_paths("/\nfile:///tmp\n"), Some(vec![PathBuf::from("/"), PathBuf::from("/tmp")]));
+        assert_eq!(
+            parse_paths("/\nfile:///tmp\n"),
+            Some(vec![PathBuf::from("/"), PathBuf::from("/tmp")])
+        );
         assert_eq!(parse_paths("просто текст"), None);
         assert_eq!(parse_paths(""), None);
     }
@@ -707,6 +974,9 @@ mod tests {
     fn menu_separators_are_tidy() {
         let it = || Some(MenuItem::new("x", "", Cmd::Open, true));
         let v = compact(vec![None, it(), None, None, None, it(), None]);
-        assert_eq!(v.iter().map(Option::is_some).collect::<Vec<_>>(), [true, false, true]);
+        assert_eq!(
+            v.iter().map(Option::is_some).collect::<Vec<_>>(),
+            [true, false, true]
+        );
     }
 }
