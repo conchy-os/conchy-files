@@ -13,7 +13,7 @@ Instructions for AI coding agents working in `/home/michael/Projects/conchy/conc
 - **One utility = one task**: `conchy-files` handles interactive file management, directory space analysis, `FileManager1`, and portal file/app picker dialogs (`FilesHost`). Keep KDL config storage/daemon logic in `conchy-config`, portal routing in `conchy-portal`, shell/notifications in `conchy-shell`, compositor logic in `conchy-wm`, and batch renaming (`thunar-sbr`) in its own utility.
 - **Target OS priority**: **Void Linux (`glibc` / `runit` / `xbps`) first**, **Arch Linux second**. Never add `systemd`-only assumptions.
 - **Git workflow**: single long-lived branch `main`. Work on short-lived PR branches and delete them after merge. Never force-push `main`, and do not run `git commit` or `git push` unless explicitly instructed.
-- **Roadmap workflow**: project-wide task tracking, `depends`, architectural `decisions`, and `done_when` criteria live in [`../conchy-os/ROADMAP.md`](../conchy-os/ROADMAP.md) and [`../conchy-os/roadmap.json`](../conchy-os/roadmap.json). Do not modify `../conchy-os` or sibling repositories unless explicitly tasked to do so.
+- **Roadmap workflow**: project-wide task tracking, `depends`, architectural `decisions`, and `done_when` criteria live in [`../conchy-os/ROADMAP.md`](../conchy-os/ROADMAP.md) and [`../conchy-os/roadmap.json`](../conchy-os/roadmap.json) (see [`../conchy-os/.agents/skills/conchy-dev/SKILL.md`](../conchy-os/.agents/skills/conchy-dev/SKILL.md)). Do not modify `../conchy-os` or sibling repositories unless explicitly tasked to do so.
 - **Mandatory Rust verification** after every code change (zero warnings):
   ```sh
   cargo fmt --all -- --check
