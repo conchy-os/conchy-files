@@ -48,14 +48,12 @@ impl Settings {
         self.store.base_dir()
     }
 
-    /// Читает настройки. При первом запуске создаёт `files.kdl` с комментариями,
-    /// чтобы было что править. Чужие каналы (`wm`, `session`) не создаются.
+    /// Читает настройки из объединённого слоя (заводской + пользовательский),
+    /// не создавая полный `files.kdl` в каталоге пользователя.
     pub fn load(&self) -> Result<FilesConfig, String> {
-        // Каталог только для чтения — не беда, работаем со значениями по умолчанию.
-        let _ = self.store.ensure_channel(CHANNEL, default_files_kdl());
         let doc = self
             .store
-            .load_document(CHANNEL)
+            .load_effective_document(CHANNEL)
             .map_err(|e| format!("{e:#}"))?;
         parse_files_config(&doc).map_err(|e| format!("{e:#}"))
     }
@@ -63,7 +61,7 @@ impl Settings {
     /// Пользовательские действия из блока `actions` (см. [`crate::uca`]).
     pub fn actions(&self) -> Vec<crate::uca::CustomAction> {
         self.store
-            .load_document(CHANNEL)
+            .load_effective_document(CHANNEL)
             .map(|d| crate::uca::parse(&d))
             .unwrap_or_default()
     }
@@ -103,7 +101,10 @@ mod tests {
         let s = Settings::in_dir(dir.clone());
 
         assert_eq!(s.load().unwrap(), FilesConfig::default());
-        assert!(s.path().exists(), "files.kdl создан при первом запуске");
+        assert!(
+            !s.path().exists(),
+            "пустой пользовательский files.kdl не создаётся без изменений"
+        );
         assert!(!dir.join("wm.kdl").exists(), "чужие каналы не трогаем");
 
         s.set("view.show-hidden", "true").unwrap();
@@ -111,15 +112,52 @@ mod tests {
         let c = s.load().unwrap();
         assert!(c.show_hidden);
         assert_eq!(c.sort_by, SortBy::Size);
+        assert!(c.folders_first, "нетронутые поля берутся из заводских");
+        let raw = std::fs::read_to_string(s.path()).unwrap();
         assert!(
-            std::fs::read_to_string(s.path())
-                .unwrap()
-                .contains("// Ctrl+H"),
-            "комментарии на месте"
+            !raw.contains("folders-first"),
+            "в пользовательском файле только изменённые ключи: {raw}"
         );
 
         std::fs::write(s.path(), "view {\n  show-hidden \n").unwrap();
         assert!(s.load().is_err(), "синтаксическая ошибка видна");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn layered_defaults_update_unmodified_keys() {
+        let base =
+            std::env::temp_dir().join(format!("conchy-files-layered-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let defaults = base.join("defaults");
+        let user = base.join("user");
+        std::fs::create_dir_all(&defaults).unwrap();
+        std::fs::create_dir_all(&user).unwrap();
+        std::fs::write(
+            defaults.join("files.kdl"),
+            "view {\n    show-hidden false\n    sort-by \"name\"\n}\n",
+        )
+        .unwrap();
+
+        let s = Settings {
+            store: ConfigStore::with_dirs(Some(defaults.clone()), Some(user.clone())),
+            use_bus: false,
+        };
+        s.set("view.show-hidden", "true").unwrap();
+        assert_eq!(s.load().unwrap().sort_by, SortBy::Name);
+
+        // Обновление заводского файла приносит новое значение неизменённого ключа
+        std::fs::write(
+            defaults.join("files.kdl"),
+            "view {\n    show-hidden false\n    sort-by \"modified\"\n}\n",
+        )
+        .unwrap();
+        let cfg = s.load().unwrap();
+        assert!(
+            cfg.show_hidden,
+            "пользовательское переопределение сохранено"
+        );
+        assert_eq!(cfg.sort_by, SortBy::Modified);
+        std::fs::remove_dir_all(&base).unwrap();
     }
 }

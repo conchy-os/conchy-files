@@ -1,0 +1,38 @@
+// ==============================================================================
+// Conchy OS - File Manager Defaults (conchy-files)
+// Installed to /usr/share/conchy/defaults/files.kdl
+// ==============================================================================
+
+view {
+    show-hidden false
+    folders-first true
+    sort-by "name"
+    sort-order "ascending"
+    folder-size "items"
+}
+
+window {
+    width 1100
+    height 720
+    sidebar-width 210
+}
+
+terminal {
+    command ""
+}
+
+theme {
+    icon-theme "Papirus"
+    font-size 13
+}
+
+panel {
+    visible false
+    height 300
+}
+
+cache {
+    enabled true
+    max-size-mb 100
+    max-age-days 30
+}

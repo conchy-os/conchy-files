@@ -5,7 +5,10 @@ use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
+
+use conchy_config::gpu;
 
 use conchy_files::instance::{self, Request};
 use conchy_files::portal_host::HostEvent;
@@ -104,6 +107,12 @@ fn main() {
         eprintln!("conchy-files: {}: {e}", settings.path().display());
     }
 
+    if gpu::is_software_vulkan_expected() {
+        eprintln!(
+            "conchy-files: активен программный рендеринг Vulkan (Lavapipe); анимации и прозрачность ограничены"
+        );
+    }
+
     // Хост UI для демона порталов. Имя занимаем ДО инициализации GPUI (она долгая): демон ждёт
     // активации не больше 2 секунд, а запросы пока копятся в канале.
     let (host_tx, host_rx) = futures::channel::mpsc::unbounded::<HostEvent>();
@@ -191,7 +200,13 @@ fn main() {
                 // GPUI на Wayland останавливает цикл событий, когда не осталось ни одного окна
                 // (gpui/src/platform/linux/wayland/client.rs), а нам нужен тёплый процесс. Держим
                 // крошечное прозрачное окно; wm даёт ему правило по app_id `conchy-files-keepalive`.
-                let _ = cx.open_window(
+                // Прозрачный якорь на программном рендеринге меняем на непрозрачный ради снижения нагрузки.
+                let keepalive_bg = if gpu::is_software_vulkan_expected() {
+                    gpui::WindowBackgroundAppearance::Opaque
+                } else {
+                    gpui::WindowBackgroundAppearance::Transparent
+                };
+                if let Err(err) = cx.open_window(
                     WindowOptions {
                         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                             None,
@@ -205,11 +220,14 @@ fn main() {
                         is_movable: false,
                         is_resizable: false,
                         is_minimizable: false,
-                        window_background: gpui::WindowBackgroundAppearance::Transparent,
+                        window_background: keepalive_bg,
                         ..Default::default()
                     },
                     |_, cx| cx.new(|_| KeepAlive),
-                );
+                ) {
+                    report_gpu_error_once("keepalive", &err);
+                    cx.quit();
+                }
                 // Освобождаем память, если порталы давно не нужны: следующий запрос запустит процесс заново.
                 let idle = std::env::var("CONCHY_FILES_IDLE_SECS")
                     .ok()
@@ -290,12 +308,27 @@ fn open_window(cx: &mut App, req: Request, settings: &Arc<Settings>) {
         },
         |window, cx| cx.new(|cx| ui::FilesWindow::new(path, select, settings, config, window, cx)),
     );
-    if let Ok(handle) = handle {
-        let _ = handle.update(cx, |view, window, cx| {
-            window.activate_window();
-            if props {
-                view.show_panel(cx);
+    match handle {
+        Ok(handle) => {
+            let _ = handle.update(cx, |view, window, cx| {
+                window.activate_window();
+                if props {
+                    view.show_panel(cx);
+                }
+            });
+        }
+        Err(err) => {
+            report_gpu_error_once("main-window", &err);
+            if cx.windows().is_empty() {
+                cx.quit();
             }
-        });
+        }
+    }
+}
+
+fn report_gpu_error_once(context: &str, err: &dyn std::fmt::Display) {
+    static REPORTED: AtomicBool = AtomicBool::new(false);
+    if !REPORTED.swap(true, Ordering::SeqCst) {
+        let _ = gpu::notify_gpu_init_failure("conchy-files", context, err);
     }
 }
