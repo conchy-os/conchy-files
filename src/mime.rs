@@ -15,6 +15,7 @@ pub const SYMLINK: &str = "inode/symlink";
 pub const UNKNOWN: &str = "application/octet-stream";
 pub const TEXT: &str = "text/plain";
 pub const EXECUTABLE: &str = "application/x-executable";
+pub const WINDOWS_EXECUTABLE: &str = "application/x-msdownload";
 pub const SHELLSCRIPT: &str = "application/x-shellscript";
 
 /// Тип получен догадкой без чтения содержимого и может уточниться.
@@ -326,6 +327,10 @@ pub fn sniff(path: &Path) -> &'static str {
     if head.starts_with(b"\x7fELF") {
         return EXECUTABLE;
     }
+    // Исполняемый файл Windows (PE/DOS): сигнатура MZ и нулевые байты заголовка.
+    if head.starts_with(b"MZ") && head.contains(&0) {
+        return WINDOWS_EXECUTABLE;
+    }
     if head.starts_with(b"#!") {
         return SHELLSCRIPT;
     }
@@ -466,10 +471,14 @@ mod tests {
         fs::write(d.join("b"), [0u8, 1, 2]).unwrap();
         fs::write(d.join("s"), "#!/bin/sh\n").unwrap();
         fs::write(d.join("e"), b"\x7fELF\x02\x01\x01\0").unwrap();
+        fs::write(d.join("w"), b"MZ\x90\0\x03\0\0\0").unwrap();
+        fs::write(d.join("wt"), "MZ заметка\n").unwrap();
         assert_eq!(sniff(&d.join("t")), TEXT);
         assert_eq!(sniff(&d.join("b")), UNKNOWN);
         assert_eq!(sniff(&d.join("s")), SHELLSCRIPT);
         assert_eq!(sniff(&d.join("e")), EXECUTABLE);
+        assert_eq!(sniff(&d.join("w")), WINDOWS_EXECUTABLE);
+        assert_eq!(sniff(&d.join("wt")), TEXT);
         let db = MimeDb::default();
         assert_eq!(db.guess_fast("run", false, 0o755), EXECUTABLE);
         assert_eq!(db.guess_fast("data", false, 0o644), UNKNOWN);
