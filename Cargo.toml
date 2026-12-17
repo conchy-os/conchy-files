@@ -23,3 +23,7 @@ md-5 = "0.10"
 # Сжатие дискового кеша анализа (чистый Rust, без C).
 lz4_flex = { version = "0.14", default-features = false, features = ["std", "safe-encode", "safe-decode"] }
 rayon = "1.12.0"
+
+[profile.release]
+lto = "thin"
+strip = "symbols"

@@ -78,7 +78,7 @@ impl FilesWindow {
             }
             _ => {
                 let before = s.field.text.clone();
-                s.field.key(&ev.keystroke);
+                s.field.handle_key(&ev.keystroke, false, cx);
                 if s.field.text != before {
                     self.schedule_search(cx);
                 }
@@ -110,6 +110,7 @@ impl FilesWindow {
         let root = s.root.clone();
         self.rows.clear();
         self.visible.clear();
+        self.rows_total_bytes = 0;
         self.selected.clear();
         self.cursor = None;
         if query.trim().is_empty() {
@@ -157,6 +158,7 @@ impl FilesWindow {
                 }
                 let alive = this.update(cx, |this, cx| {
                     this.rows.extend(rows);
+                    this.recompute_total_bytes();
                     this.rebuild_visible();
                     cx.notify();
                 });

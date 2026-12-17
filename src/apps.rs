@@ -228,12 +228,10 @@ pub fn associations() -> Associations {
 }
 
 /// Программы для типа: по умолчанию первой, затем добавленные пользователем, затем
-/// объявившие этот тип сами. Для `text/*` подходят и программы для `text/plain`.
+/// объявившие этот тип сами. Учитывается наследование MIME-подклассов (`mime/subclasses`):
+/// например, `application/json`, `application/xml`, `application/x-shellscript` наследуют `text/plain`.
 pub fn apps_for(mime: &str, all: &[App], assoc: &Associations) -> Vec<App> {
-    let mut mimes = vec![mime.to_string()];
-    if mime.starts_with("text/") && mime != "text/plain" {
-        mimes.push("text/plain".into());
-    }
+    let mimes = crate::mime::db().ancestors(mime);
     let removed: Vec<&String> = mimes
         .iter()
         .filter_map(|m| assoc.removed.get(m))
@@ -598,5 +596,41 @@ mod tests {
             with_default("", "a/b", "x.desktop"),
             "[Default Applications]\na/b=x.desktop;\n"
         );
+    }
+
+    #[test]
+    fn inherits_text_plain_handlers_for_mime_subclasses() {
+        let all = vec![
+            parse_desktop(
+                "[Desktop Entry]\nType=Application\nName=Zed\nExec=zed %U\nMimeType=text/plain;",
+                "zed.desktop",
+                Path::new("/x"),
+                None,
+            )
+            .unwrap(),
+            parse_desktop(
+                "[Desktop Entry]\nType=Application\nName=Loupe\nExec=loupe %U\nMimeType=image/png;",
+                "loupe.desktop",
+                Path::new("/x"),
+                None,
+            )
+            .unwrap(),
+        ];
+        let assoc = Associations::default();
+        for mime in [
+            "application/json",
+            "application/xml",
+            "application/x-shellscript",
+        ] {
+            let ids: Vec<_> = apps_for(mime, &all, &assoc)
+                .into_iter()
+                .map(|a| a.id)
+                .collect();
+            assert_eq!(
+                ids,
+                vec!["zed.desktop"],
+                "{mime} должен наследовать обработчики text/plain"
+            );
+        }
     }
 }

@@ -217,13 +217,29 @@ pub fn natural_cmp(a: &str, b: &str) -> Ordering {
     a.cmp(b)
 }
 
+/// Номер календарного дня по дате (алгоритм Howard Hinnant), устойчивый к високосным
+/// годам, переходу года и переводу часов.
+fn civil_day(tm: &libc::tm) -> i64 {
+    let mut y = tm.tm_year as i64 + 1900;
+    let m = tm.tm_mon as i64 + 1;
+    let d = tm.tm_mday as i64;
+    if m <= 2 {
+        y -= 1;
+    }
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = if m > 2 { m - 3 } else { m + 9 };
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
 /// Дата для колонки «Изменён», как в Thunar: «Сегодня, 10:41», «Вчера, 18:03», «12.11.2026».
 pub fn format_date(t: i64, now: i64) -> String {
     let tm = crate::trash::local_tm(t);
     let today = crate::trash::local_tm(now);
-    let days = |tm: &libc::tm| (tm.tm_year as i64) * 400 + tm.tm_yday as i64;
     let time = format!("{:02}:{:02}", tm.tm_hour, tm.tm_min);
-    match days(&today) - days(&tm) {
+    match civil_day(&today) - civil_day(&tm) {
         0 => format!("Сегодня, {time}"),
         1 => format!("Вчера, {time}"),
         _ => format!(
@@ -366,5 +382,25 @@ mod tests {
         assert_eq!(mode_string(0o640), "rw-r-----");
         assert_eq!(user_name(0), "root");
         assert_eq!(user_name(4_000_000_000), "4000000000");
+    }
+
+    #[test]
+    fn year_boundary_yesterday() {
+        let mk_local = |year: i32, mon: i32, day: i32, hour: i32, min: i32| -> i64 {
+            let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+            tm.tm_year = year - 1900;
+            tm.tm_mon = mon - 1;
+            tm.tm_mday = day;
+            tm.tm_hour = hour;
+            tm.tm_min = min;
+            tm.tm_isdst = -1;
+            unsafe { libc::mktime(&mut tm) as i64 }
+        };
+        let dec31 = mk_local(2025, 12, 31, 23, 45);
+        let jan01 = mk_local(2026, 1, 1, 0, 15);
+        let dec30 = mk_local(2025, 12, 30, 12, 0);
+        assert_eq!(format_date(dec31, jan01), "Вчера, 23:45");
+        assert_eq!(format_date(jan01, jan01), "Сегодня, 00:15");
+        assert_eq!(format_date(dec30, jan01), "30.12.2025, 12:00");
     }
 }

@@ -12,7 +12,7 @@ use conchy_config::gpu;
 
 use conchy_files::instance::{self, Request};
 use conchy_files::portal_host::HostEvent;
-use conchy_files::settings::Settings;
+use conchy_files::settings::{FilesConfig, Settings};
 use futures::StreamExt;
 use gpui::{
     App, Application, AssetSource, Bounds, SharedString, WindowBounds, WindowOptions, prelude::*,
@@ -103,8 +103,21 @@ fn main() {
     };
 
     let settings = Arc::new(Settings::open());
-    if let Err(e) = settings.load() {
-        eprintln!("conchy-files: {}: {e}", settings.path().display());
+    let initial_config = match settings.load() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("conchy-files: {}: {e}", settings.path().display());
+            FilesConfig::default()
+        }
+    };
+
+    // Прогреваем тему иконок и базу MIME параллельно с инициализацией GPUI (Wayland + Vulkan).
+    {
+        let icon_theme = initial_config.icon_theme.clone();
+        std::thread::spawn(move || {
+            conchy_files::icons::set_theme(icon_theme.as_deref());
+            let _ = conchy_files::mime::db();
+        });
     }
 
     if gpu::is_software_vulkan_expected() {
@@ -113,15 +126,23 @@ fn main() {
         );
     }
 
-    // Хост UI для демона порталов. Имя занимаем ДО инициализации GPUI (она долгая): демон ждёт
-    // активации не больше 2 секунд, а запросы пока копятся в канале.
+    // Хост UI для демона порталов. В режимах --service/--resident занимаем имя синхронно ДО GPUI:
+    // демон ждёт активации не больше 2 секунд. При обычном запуске — в фоне, не задерживая окно.
     let (host_tx, host_rx) = futures::channel::mpsc::unbounded::<HostEvent>();
-    match conchy_files::portal_host::serve(host_tx) {
-        Ok(conn) => std::mem::forget(conn),
-        // Имя занято (другой экземпляр conchy-files) — пикеры откроет он.
-        Err(e) => eprintln!("conchy-files: FilesHost не запущен: {e}"),
+    if service || resident {
+        match conchy_files::portal_host::serve(host_tx) {
+            Ok(conn) => std::mem::forget(conn),
+            // Имя занято (другой экземпляр conchy-files) — пикеры откроет он.
+            Err(e) => eprintln!("conchy-files: FilesHost не запущен: {e}"),
+        }
+    } else {
+        std::thread::spawn(move || match conchy_files::portal_host::serve(host_tx) {
+            Ok(conn) => std::mem::forget(conn),
+            Err(e) => eprintln!("conchy-files: FilesHost не запущен: {e}"),
+        });
     }
     let mut host_rx = host_rx;
+    let mut initial_config = Some(initial_config);
 
     Application::new()
         .with_assets(FsAssets)
@@ -136,15 +157,16 @@ fn main() {
                     let _ = tx.unbounded_send(r);
                 });
             }
-            let fm = {
+            {
                 let tx = tx.clone();
-                conchy_files::fm1::serve(move |r| {
-                    let _ = tx.unbounded_send(r);
-                })
-            };
-            // Соединение с шиной живёт, пока жив процесс.
-            if let Ok(conn) = fm {
-                std::mem::forget(conn);
+                std::thread::spawn(move || {
+                    if let Ok(conn) = conchy_files::fm1::serve(move |r| {
+                        let _ = tx.unbounded_send(r);
+                    }) {
+                        // Соединение с шиной живёт, пока жив процесс.
+                        std::mem::forget(conn);
+                    }
+                });
             }
             let activity = Rc::new(Cell::new(Instant::now()));
             {
@@ -175,14 +197,14 @@ fn main() {
             }
 
             for r in reqs.drain(..) {
-                open_window(cx, r, &settings);
+                open_window(cx, r, &settings, initial_config.take());
             }
             let s = settings.clone();
             cx.spawn(async move |cx| {
                 while let Some(batch) = rx.next().await {
                     for r in batch {
                         let s = s.clone();
-                        let _ = cx.update(|cx| open_window(cx, r, &s));
+                        let _ = cx.update(|cx| open_window(cx, r, &s, None));
                     }
                 }
             })
@@ -288,9 +310,14 @@ fn absolute(p: PathBuf) -> PathBuf {
     std::fs::canonicalize(&p).unwrap_or(p)
 }
 
-fn open_window(cx: &mut App, req: Request, settings: &Arc<Settings>) {
-    // Каждое окно берёт свежие настройки: их могли поменять, пока процесс жил в фоне.
-    let config = settings.load().unwrap_or_default();
+fn open_window(
+    cx: &mut App,
+    req: Request,
+    settings: &Arc<Settings>,
+    initial_config: Option<FilesConfig>,
+) {
+    // Первое окно использует уже загруженный конфиг; последующие берут свежие настройки.
+    let config = initial_config.unwrap_or_else(|| settings.load().unwrap_or_default());
     let bounds = Bounds::centered(
         None,
         size(px(config.width as f32), px(config.height as f32)),

@@ -147,6 +147,31 @@ pub(super) fn drop_target<E: InteractiveElement + Styled>(
     }))
 }
 
+/// Цель перетаскивания для раздела «Места»: брошенная папка закрепляется в закладках.
+pub(super) fn bookmark_drop_target<E: InteractiveElement + Styled>(
+    el: E,
+    cx: &mut Context<FilesWindow>,
+) -> E {
+    el.drag_over::<DraggedFiles>(|s, _, _, _| s.bg(gpui::hsla(0.61, 0.85, 0.72, 0.14)))
+        .on_drop(cx.listener(|this, d: &DraggedFiles, _, cx| {
+            let dirs: Vec<PathBuf> = d.paths.iter().filter(|p| p.is_dir()).cloned().collect();
+            if dirs.is_empty() {
+                return;
+            }
+            cx.stop_propagation();
+            let mut added = 0usize;
+            for dir in dirs {
+                if conchy_files::places::add_bookmark(&dir, None).is_ok() {
+                    added += 1;
+                }
+            }
+            if added > 0 {
+                this.places = conchy_files::places::places();
+                this.notice("Папка закреплена в боковой панели", cx);
+            }
+        }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

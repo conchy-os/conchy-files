@@ -189,17 +189,28 @@ pub fn transfer(
     progress: &JobProgress,
     asker: &dyn Asker,
 ) -> Outcome {
-    let mut t = Transfer::new(mode, progress, asker);
+    let dest_dev = fs::metadata(dest_dir).ok().map(|m| {
+        use std::os::unix::fs::MetadataExt;
+        m.dev()
+    });
+    let mut t = Transfer::new(mode, dest_dev, progress, asker);
 
     // Сначала считаем объём, как Thunar («Подготовка…»), чтобы прогресс был честным.
+    // Для переноса внутри одного раздела `fs::rename` работает за O(1) — рекурсивно не обходим.
     for src in sources {
         if progress.is_cancelled() {
             break;
         }
-        let (bytes, items) = measure(src);
-        progress.total_bytes.fetch_add(bytes, Ordering::Relaxed);
-        progress.total_items.fetch_add(items, Ordering::Relaxed);
+        if mode == Mode::Move && same_dev(src, dest_dev) {
+            progress.total_items.fetch_add(1, Ordering::Relaxed);
+        } else {
+            let (bytes, items) = measure(src, progress);
+            progress.total_bytes.fetch_add(bytes, Ordering::Relaxed);
+            progress.total_items.fetch_add(items, Ordering::Relaxed);
+        }
     }
+
+    let canon_dest = resolve_path(dest_dir);
 
     for src in sources {
         if progress.is_cancelled() {
@@ -210,7 +221,8 @@ pub fn transfer(
             t.out.error(src, "у пути нет имени");
             continue;
         };
-        if dest_dir.starts_with(src) {
+        let src_is_symlink = fs::symlink_metadata(src).is_ok_and(|m| m.file_type().is_symlink());
+        if !src_is_symlink && canon_dest.starts_with(resolve_path(src)) {
             t.out.error(
                 src,
                 "нельзя скопировать или переместить папку внутрь самой себя",
@@ -218,15 +230,19 @@ pub fn transfer(
             continue;
         }
         let mut dst = dest_dir.join(name);
-        if dst == *src {
+        if resolve_no_follow_leaf(&dst) == resolve_no_follow_leaf(src) {
             match mode {
                 // Копия на то же место: Thunar молча даёт имя «(копия N)».
                 Mode::Copy => dst = next_copy_name(dest_dir, name, src.is_dir()),
                 // Перенос на то же место ничего не меняет.
                 Mode::Move => {
-                    let (b, i) = measure(src);
-                    progress.done_bytes.fetch_add(b, Ordering::Relaxed);
-                    progress.done_items.fetch_add(i, Ordering::Relaxed);
+                    if same_dev(src, dest_dev) {
+                        progress.item_done();
+                    } else {
+                        let (b, i) = measure(src, progress);
+                        progress.done_bytes.fetch_add(b, Ordering::Relaxed);
+                        progress.done_items.fetch_add(i, Ordering::Relaxed);
+                    }
                     continue;
                 }
             }
@@ -252,6 +268,7 @@ pub fn transfer(
 
 struct Transfer<'a> {
     mode: Mode,
+    dest_dev: Option<u64>,
     progress: &'a JobProgress,
     asker: &'a dyn Asker,
     remembered_file: Option<Resolution>,
@@ -262,9 +279,15 @@ struct Transfer<'a> {
 }
 
 impl<'a> Transfer<'a> {
-    fn new(mode: Mode, progress: &'a JobProgress, asker: &'a dyn Asker) -> Self {
+    fn new(
+        mode: Mode,
+        dest_dev: Option<u64>,
+        progress: &'a JobProgress,
+        asker: &'a dyn Asker,
+    ) -> Self {
         Transfer {
             mode,
+            dest_dev,
             progress,
             asker,
             remembered_file: None,
@@ -304,7 +327,8 @@ impl<'a> Transfer<'a> {
                     dst = next_copy_name(&parent, dst.file_name().unwrap(), smeta.is_dir());
                 }
                 Resolution::Replace => {
-                    if src.starts_with(&dst) {
+                    if dmeta.is_dir() && resolve_no_follow_leaf(src).starts_with(resolve_path(&dst))
+                    {
                         return self.out.error(
                             src,
                             "нельзя заменить папку, внутри которой лежит сам источник",
@@ -326,9 +350,7 @@ impl<'a> Transfer<'a> {
             }
             Mode::Move => match fs::rename(src, &dst) {
                 Ok(()) => {
-                    let (b, i) = measure(&dst);
-                    self.progress.done_bytes.fetch_add(b, Ordering::Relaxed);
-                    self.progress.done_items.fetch_add(i, Ordering::Relaxed);
+                    self.progress.item_done();
                     self.moved.push((src.to_path_buf(), dst));
                 }
                 Err(e) if e.raw_os_error() == Some(libc::EXDEV) => {
@@ -377,9 +399,13 @@ impl<'a> Transfer<'a> {
     }
 
     fn skip(&mut self, src: &Path) {
-        let (b, i) = measure(src);
-        self.progress.done_bytes.fetch_add(b, Ordering::Relaxed);
-        self.progress.done_items.fetch_add(i, Ordering::Relaxed);
+        if self.mode == Mode::Move && same_dev(src, self.dest_dev) {
+            self.progress.item_done();
+        } else {
+            let (b, i) = measure(src, self.progress);
+            self.progress.done_bytes.fetch_add(b, Ordering::Relaxed);
+            self.progress.done_items.fetch_add(i, Ordering::Relaxed);
+        }
     }
 
     /// Папка в существующую папку: содержимое по одному, конфликты — для каждого.
@@ -512,8 +538,55 @@ fn copy_attrs(dst: &Path, meta: &fs::Metadata) {
     }
 }
 
+/// Канонизирует путь; если конечная часть ещё не существует, канонизирует ближайшего
+/// существующего предка и дописывает хвост.
+fn resolve_path(path: &Path) -> PathBuf {
+    if let Ok(c) = fs::canonicalize(path) {
+        return c;
+    }
+    let mut tail = Vec::new();
+    let mut cur = path;
+    loop {
+        if let Some(name) = cur.file_name() {
+            tail.push(name.to_os_string());
+        } else {
+            return path.to_path_buf();
+        }
+        let Some(parent) = cur.parent() else {
+            return path.to_path_buf();
+        };
+        if let Ok(mut base) = fs::canonicalize(parent) {
+            for part in tail.into_iter().rev() {
+                base.push(part);
+            }
+            return base;
+        }
+        cur = parent;
+    }
+}
+
+/// Канонизирует родительскую папку, не разыменовывая сам последний компонент (если это симлинк).
+fn resolve_no_follow_leaf(path: &Path) -> PathBuf {
+    match (path.parent(), path.file_name()) {
+        (Some(parent), Some(name)) if !parent.as_os_str().is_empty() => {
+            resolve_path(parent).join(name)
+        }
+        _ => resolve_path(path),
+    }
+}
+
+fn same_dev(path: &Path, dest_dev: Option<u64>) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let Some(d) = dest_dev else { return false };
+    fs::symlink_metadata(path).is_ok_and(|m| m.dev() == d)
+}
+
 /// Объём и число элементов для прогресса (без перехода по симлинкам).
-fn measure(path: &Path) -> (u64, u64) {
+/// Периодически проверяет флаг отмены.
+fn measure(path: &Path, progress: &JobProgress) -> (u64, u64) {
+    if progress.is_cancelled() {
+        return (0, 0);
+    }
     let Ok(meta) = fs::symlink_metadata(path) else {
         return (0, 0);
     };
@@ -524,7 +597,10 @@ fn measure(path: &Path) -> (u64, u64) {
     let mut items = 1;
     if let Ok(entries) = fs::read_dir(path) {
         for e in entries.flatten() {
-            let (b, i) = measure(&e.path());
+            if progress.is_cancelled() {
+                break;
+            }
+            let (b, i) = measure(&e.path(), progress);
             bytes += b;
             items += i;
         }
@@ -757,7 +833,11 @@ pub fn undo(record: &Record, progress: &JobProgress) -> Outcome {
                     continue;
                 }
                 // Тот же перенос, что и вперёд: rename, а между разделами — копия + удаление.
-                let mut t = Transfer::new(Mode::Move, progress, &NeverAsk);
+                let dest_dev = from.parent().and_then(|p| {
+                    use std::os::unix::fs::MetadataExt;
+                    fs::metadata(p).ok().map(|m| m.dev())
+                });
+                let mut t = Transfer::new(Mode::Move, dest_dev, progress, &NeverAsk);
                 t.one(to, from);
                 let res = match t.out.errors.into_iter().next() {
                     Some((_, e)) => Err(io::Error::other(e)),
@@ -1257,6 +1337,60 @@ mod tests {
         );
         assert!(o.cancelled);
         assert!(!d.join("out/big").exists());
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn symlink_copy_into_self_is_rejected() {
+        let d = tmp("symlink-self");
+        fs::create_dir_all(d.join("real/sub")).unwrap();
+        fs::write(d.join("real/sub/f.txt"), "hello").unwrap();
+        std::os::unix::fs::symlink(d.join("real"), d.join("alias")).unwrap();
+
+        let o = transfer(
+            Mode::Copy,
+            &[d.join("real")],
+            &d.join("alias/sub"),
+            &JobProgress::default(),
+            &asker(Resolution::Cancel, false),
+        );
+        assert_eq!(
+            o.errors.len(),
+            1,
+            "симлинк не должен обходить защиту от копии в себя"
+        );
+        assert!(!d.join("real/sub/real").exists());
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn same_fs_rename_is_o1_and_measure_cancels() {
+        let d = tmp("o1-move");
+        fs::create_dir_all(d.join("big/a/b")).unwrap();
+        fs::write(d.join("big/a/b/file.bin"), vec![7u8; 4096]).unwrap();
+        fs::create_dir(d.join("dst")).unwrap();
+
+        let p = JobProgress::default();
+        let o = transfer(
+            Mode::Move,
+            &[d.join("big")],
+            &d.join("dst"),
+            &p,
+            &asker(Resolution::Cancel, false),
+        );
+        assert!(o.errors.is_empty(), "{:?}", o.errors);
+        assert!(d.join("dst/big/a/b/file.bin").exists());
+        // Перенос на одном разделе не обходит дерево: total_bytes == 0, total_items == 1.
+        assert_eq!(p.total_bytes.load(Ordering::Relaxed), 0);
+        assert_eq!(p.total_items.load(Ordering::Relaxed), 1);
+        assert_eq!(p.done_items.load(Ordering::Relaxed), 1);
+        assert_eq!(p.fraction(), 1.0);
+
+        // Отменённый measure завершается сразу и возвращает (0, 0).
+        let cancelled = JobProgress::default();
+        cancelled.cancel();
+        assert_eq!(measure(&d.join("dst/big"), &cancelled), (0, 0));
+
         fs::remove_dir_all(&d).unwrap();
     }
 }

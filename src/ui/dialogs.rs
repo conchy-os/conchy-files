@@ -44,11 +44,31 @@ pub(super) enum Dialog {
         field: TextField,
         error: Option<String>,
     },
+    /// Подключение к сетевому серверу (`sftp://`, `smb://`, `ftp://`, `dav(s)://`).
+    Connect {
+        field: TextField,
+        error: Option<String>,
+    },
+    /// Пароль для разблокировки зашифрованного тома LUKS.
+    LuksUnlock {
+        object_path: String,
+        label: String,
+        field: TextField,
+        error: Option<String>,
+    },
 }
 
 pub(super) enum NamePurpose {
     Rename(PathBuf),
-    Create { parent: PathBuf, is_dir: bool },
+    Create {
+        parent: PathBuf,
+        is_dir: bool,
+    },
+    RenameBookmark(PathBuf),
+    Compress {
+        parent: PathBuf,
+        sources: Vec<PathBuf>,
+    },
 }
 
 pub(super) enum ConfirmAction {
@@ -115,17 +135,14 @@ impl FilesWindow {
             return self.open_with_key(ev, cx);
         }
         match &mut self.dialog {
-            Some(Dialog::Password { field, .. }) => {
-                field.key(ks);
+            Some(Dialog::Password { field, error, .. })
+            | Some(Dialog::LuksUnlock { field, error, .. }) => {
+                if field.handle_key(ks, true, cx) {
+                    *error = None;
+                }
             }
-            Some(Dialog::Name { field, error, .. }) => {
-                let m = &ks.modifiers;
-                if (ks.key == "v" && m.control) || (ks.key == "insert" && m.shift) {
-                    if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
-                        field.insert(text.lines().next().unwrap_or(""));
-                        *error = None;
-                    }
-                } else if field.key(ks) {
+            Some(Dialog::Connect { field, error }) | Some(Dialog::Name { field, error, .. }) => {
+                if field.handle_key(ks, false, cx) {
                     *error = None;
                 }
             }
@@ -149,11 +166,62 @@ impl FilesWindow {
 
     fn dialog_confirm(&mut self, cx: &mut Context<Self>) {
         match self.dialog.take() {
+            Some(Dialog::Name {
+                purpose: NamePurpose::RenameBookmark(path),
+                field,
+                ..
+            }) => {
+                let label = field.text.trim().to_string();
+                match conchy_files::places::rename_bookmark(&path, &label) {
+                    Ok(()) => {
+                        self.places = conchy_files::places::places();
+                        self.notice("Закладка переименована", cx);
+                    }
+                    Err(e) => {
+                        self.dialog = Some(Dialog::Name {
+                            purpose: NamePurpose::RenameBookmark(path),
+                            field,
+                            error: Some(format!("Не удалось переименовать: {e}")),
+                        });
+                    }
+                }
+            }
+            Some(Dialog::Name {
+                purpose: NamePurpose::Compress { parent, sources },
+                field,
+                ..
+            }) => {
+                let name = field.text.trim().to_string();
+                let target = parent.join(&name);
+                let err = ops::validate_name(&name)
+                    .err()
+                    .or_else(|| {
+                        (!conchy_files::archive::is_archive(&target)).then(|| {
+                            "Укажите расширение: .tar.gz, .zip, .tar.zst, .tar.xz, .tar.bz2 или .7z"
+                                .to_string()
+                        })
+                    })
+                    .or_else(|| {
+                        std::fs::symlink_metadata(&target)
+                            .is_ok()
+                            .then(|| format!("«{name}» уже существует"))
+                    });
+                if let Some(e) = err {
+                    self.dialog = Some(Dialog::Name {
+                        purpose: NamePurpose::Compress { parent, sources },
+                        field,
+                        error: Some(e),
+                    });
+                } else {
+                    self.compress_archive_bg(sources, target, cx);
+                }
+            }
             Some(Dialog::Name { purpose, field, .. }) => {
                 let name = field.text.clone();
                 let parent = match &purpose {
                     NamePurpose::Rename(p) => p.parent().map(PathBuf::from).unwrap_or_default(),
                     NamePurpose::Create { parent, .. } => parent.clone(),
+                    NamePurpose::RenameBookmark(_) | NamePurpose::Compress { .. } => unreachable!(),
                 };
                 let same = matches!(&purpose, NamePurpose::Rename(p) if p.file_name().is_some_and(|n| *n == *name));
                 let err = ops::validate_name(&name).err().or_else(|| {
@@ -187,6 +255,9 @@ impl FilesWindow {
                             self.run_job(title, JobKind::Normal, cx, move |_, _| {
                                 ops::create(&parent, &name, is_dir)
                             })
+                        }
+                        NamePurpose::RenameBookmark(_) | NamePurpose::Compress { .. } => {
+                            unreachable!()
                         }
                     }
                 }
@@ -231,6 +302,28 @@ impl FilesWindow {
             Some(Dialog::Password { remote, field, .. }) => {
                 self.mount_remote(remote, Some(field.text), cx);
             }
+            Some(Dialog::Connect { field, .. }) => {
+                let raw = field.text.trim().to_string();
+                match conchy_files::remote::Remote::parse(&raw) {
+                    Some(remote) => self.mount_remote(remote, None, cx),
+                    None => {
+                        self.dialog = Some(Dialog::Connect {
+                            field,
+                            error: Some(
+                                "Введите адрес: sftp://, smb://, ftp://, dav:// или davs://".into(),
+                            ),
+                        });
+                    }
+                }
+            }
+            Some(Dialog::LuksUnlock {
+                object_path,
+                label,
+                field,
+                ..
+            }) => {
+                self.unlock_luks(object_path, label, field.text, cx);
+            }
             Some(Dialog::Errors { .. }) | None => {}
         }
         cx.notify();
@@ -254,20 +347,31 @@ impl FilesWindow {
                 field,
                 error,
             } => {
-                let (title, ok) = match purpose {
+                let (title, hint, ok) = match purpose {
                     NamePurpose::Rename(p) => (
                         format!("Переименовать «{}»", ops::display_name(p)),
+                        "Имя:",
                         "Переименовать",
                     ),
                     NamePurpose::Create { is_dir: true, .. } => {
-                        ("Новая папка".to_string(), "Создать")
+                        ("Новая папка".to_string(), "Имя:", "Создать")
                     }
                     NamePurpose::Create { is_dir: false, .. } => {
-                        ("Новый пустой файл".to_string(), "Создать")
+                        ("Новый пустой файл".to_string(), "Имя:", "Создать")
                     }
+                    NamePurpose::RenameBookmark(p) => (
+                        format!("Переименовать закладку «{}»", ops::display_name(p)),
+                        "Название (пусто — имя папки):",
+                        "Сохранить",
+                    ),
+                    NamePurpose::Compress { .. } => (
+                        "Сжать в архив".to_string(),
+                        "Имя архива (.tar.gz, .zip, .tar.zst, .7z):",
+                        "Сжать",
+                    ),
                 };
                 card(title)
-                    .child(div().text_color(rgb(DIM)).child("Имя:"))
+                    .child(div().text_color(rgb(DIM)).child(hint))
                     .child(field.render())
                     .when_some(error.clone(), |d, e| {
                         d.child(div().text_color(rgb(DANGER)).child(e))
@@ -301,8 +405,7 @@ impl FilesWindow {
                 let c = &req.conflict;
                 let parent = c.dst.parent().map(ops::display_name).unwrap_or_default();
                 let name = ops::display_name(&c.dst);
-                let dst_link =
-                    std::fs::symlink_metadata(&c.dst).is_ok_and(|m| m.file_type().is_symlink());
+                let dst_link = req.dst_is_symlink;
                 let (head, first) = if dst_link {
                     (
                         format!("В этой папке уже есть ссылка «{name}»."),
@@ -421,6 +524,63 @@ impl FilesWindow {
                         .child(button(
                             "ok",
                             "Подключить",
+                            true,
+                            cx,
+                            |this, cx| this.dialog_confirm(cx),
+                        )),
+                ),
+            Dialog::Connect { field, error } => card("Подключиться к серверу")
+                .child(
+                    div()
+                        .text_color(rgb(DIM))
+                        .child("Адрес сервера (sftp://, smb://, ftp://, dav://, davs://):"),
+                )
+                .child(field.render())
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(DIM))
+                        .child("Примеры: sftp://user@host/home · smb://server/share · ftp://host · davs://cloud.example.com"),
+                )
+                .when_some(error.clone(), |d, e| {
+                    d.child(div().text_color(rgb(DANGER)).child(e))
+                })
+                .child(
+                    buttons()
+                        .child(button("cancel", "Отмена", false, cx, |this, cx| {
+                            this.dialog_cancel(cx)
+                        }))
+                        .child(button(
+                            "ok",
+                            "Подключить",
+                            true,
+                            cx,
+                            |this, cx| this.dialog_confirm(cx),
+                        )),
+                ),
+            Dialog::LuksUnlock {
+                label,
+                field,
+                error,
+                ..
+            } => card(format!("Разблокировать «{label}»"))
+                .child(
+                    div()
+                        .text_color(rgb(DIM))
+                        .child("Введите парольную фразу для зашифрованного тома LUKS:"),
+                )
+                .child(field.render_masked())
+                .when_some(error.clone(), |d, e| {
+                    d.child(div().text_color(rgb(DANGER)).child(e))
+                })
+                .child(
+                    buttons()
+                        .child(button("cancel", "Отмена", false, cx, |this, cx| {
+                            this.dialog_cancel(cx)
+                        }))
+                        .child(button(
+                            "ok",
+                            "Разблокировать",
                             true,
                             cx,
                             |this, cx| this.dialog_confirm(cx),

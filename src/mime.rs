@@ -150,6 +150,53 @@ impl MimeDb {
         false
     }
 
+    /// Цепочка наследования MIME-типа: сам тип, его каноническое имя (если это алиас)
+    /// и все предки по `mime/subclasses` в порядке обхода в ширину (от частного к общему),
+    /// без универсального `application/octet-stream`.
+    pub fn ancestors(&self, mime: &str) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let push = |out: &mut Vec<String>, m: &str| {
+            if !m.is_empty() && m != UNKNOWN && !out.iter().any(|x| x == m) {
+                out.push(m.to_string());
+            }
+        };
+        push(&mut out, mime);
+        push(&mut out, self.unalias(mime));
+
+        let mut i = 0;
+        while i < out.len() {
+            let cur = out[i].clone();
+            i += 1;
+            if let Some(ps) = self.parents.get(&cur) {
+                for p in ps {
+                    let p = self.unalias(p);
+                    push(&mut out, p);
+                }
+            }
+            if cur.ends_with("+xml") {
+                push(&mut out, "application/xml");
+            }
+            if cur.ends_with("+json") {
+                push(&mut out, "application/json");
+            }
+            if (cur.starts_with("text/") && cur != TEXT)
+                || matches!(
+                    cur.as_str(),
+                    "application/json"
+                        | "application/xml"
+                        | "application/x-shellscript"
+                        | "application/javascript"
+                        | "application/ecmascript"
+                        | "application/x-yaml"
+                        | "application/toml"
+                )
+            {
+                push(&mut out, TEXT);
+            }
+        }
+        out
+    }
+
     fn add_globs2(&mut self, text: &str) {
         for line in text.lines().filter(|l| !l.starts_with('#')) {
             let mut it = line.splitn(4, ':');

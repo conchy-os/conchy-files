@@ -240,14 +240,7 @@ impl FilesWindow {
             "tab" => p.name_focus = false,
             _ => {
                 if let Some(f) = &mut p.name {
-                    let m = &ks.modifiers;
-                    if (ks.key == "v" && m.control) || (ks.key == "insert" && m.shift) {
-                        if let Some(t) = cx.read_from_clipboard().and_then(|c| c.text()) {
-                            f.insert(t.lines().next().unwrap_or(""));
-                        }
-                    } else {
-                        f.key(ks);
-                    }
+                    f.handle_key(ks, false, cx);
                 }
             }
         }
@@ -528,20 +521,6 @@ impl FilesWindow {
                 })
                 .child(label)
         };
-        let dropdown = |id: &'static str, text: String| {
-            div()
-                .id(id)
-                .px_3()
-                .py_1()
-                .rounded_md()
-                .border_1()
-                .border_color(rgb(BORDER))
-                .cursor_pointer()
-                .hover(|s| s.bg(rgb(BORDER)))
-                .flex_shrink_0()
-                .child(format!("{text}  ▾"))
-        };
-
         let mut controls = div().flex().items_center().gap_3().w_full();
         if !p.req.filters.is_empty() {
             let name = p
@@ -550,7 +529,7 @@ impl FilesWindow {
                 .unwrap_or_default();
             let mut wrap = div()
                 .relative()
-                .child(dropdown("pick-filter", name).on_click(cx.listener(
+                .child(pick_dropdown("pick-filter", name).on_click(cx.listener(
                     |this, _: &ClickEvent, _, cx| {
                         if let Some(p) = &mut this.pick {
                             p.popup = (p.popup != Some(Popup::Filter)).then_some(Popup::Filter);
@@ -609,15 +588,17 @@ impl FilesWindow {
                     .items_center()
                     .gap_2()
                     .child(div().text_color(rgb(DIM)).child(format!("{}:", c.label)))
-                    .child(dropdown("pick-combo", current).on_click(cx.listener(
-                        move |this, _: &ClickEvent, _, cx| {
-                            if let Some(p) = &mut this.pick {
-                                p.popup = (p.popup != Some(Popup::Choice(ci)))
-                                    .then_some(Popup::Choice(ci));
-                            }
-                            cx.notify();
-                        },
-                    )));
+                    .child(
+                        pick_dropdown(("pick-combo", ci), current).on_click(cx.listener(
+                            move |this, _: &ClickEvent, _, cx| {
+                                if let Some(p) = &mut this.pick {
+                                    p.popup = (p.popup != Some(Popup::Choice(ci)))
+                                        .then_some(Popup::Choice(ci));
+                                }
+                                cx.notify();
+                            },
+                        )),
+                    );
                 if p.popup == Some(Popup::Choice(ci)) {
                     let items = c.options.iter().map(|o| (o.label.clone(), &o.id == value));
                     wrap = wrap.child(popup_list(items, cx, move |this, i, cx| {
@@ -683,6 +664,20 @@ impl FilesWindow {
         }
         Some(col.child(controls).into_any_element())
     }
+}
+
+fn pick_dropdown(id: impl Into<gpui::ElementId>, text: String) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .px_3()
+        .py_1()
+        .rounded_md()
+        .border_1()
+        .border_color(rgb(BORDER))
+        .cursor_pointer()
+        .hover(|s| s.bg(rgb(BORDER)))
+        .flex_shrink_0()
+        .child(format!("{text}  ▾"))
 }
 
 /// Список вариантов, раскрытый вверх от кнопки.

@@ -58,10 +58,10 @@ impl FilesWindow {
     }
 
     /// Доля элемента в текущей папке. Итог папки — из анализа места, если он есть,
-    /// иначе сумма известных размеров. У папки без анализа доля неизвестна.
+    /// иначе сумма известных размеров (закэширована в `rows_total_bytes`).
     fn share_of(&self, e: &conchy_files::dir::Entry) -> Option<f64> {
         let size = if e.is_dir { e.deep_size? } else { e.size };
-        let total: u64 = self.rows.iter().map(|r| total_size(&r.entry)).sum();
+        let total = self.rows_total_bytes;
         (total > 0).then(|| size as f64 / total as f64)
     }
 
@@ -139,15 +139,174 @@ impl FilesWindow {
             .child(div().w(px(6.)))
             .child(
                 nav(
-                    "panel",
-                    "document-properties",
-                    "ⓘ",
-                    true,
-                    "Анализ места и свойства (Ctrl+I)",
+                    "new-folder",
+                    "folder-new",
+                    "+",
+                    !self.in_trash() && self.search.is_none(),
+                    "Создать папку (Ctrl+Shift+N)",
                 )
-                .when(self.config.panel_visible, |d| d.bg(rgb(SEL_BG)))
-                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_panel(cx))),
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.run_cmd(super::actions::Cmd::NewFolder, cx)
+                })),
             )
+            .child(
+                nav(
+                    "search-btn",
+                    "system-search",
+                    "🔍",
+                    !self.in_trash(),
+                    "Поиск (Ctrl+F)",
+                )
+                .when(self.search.is_some(), |d| d.bg(rgb(SEL_BG)))
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    if this.search.is_some() {
+                        this.exit_search(cx);
+                    } else {
+                        this.start_search(cx);
+                    }
+                })),
+            )
+            .child({
+                let (icon_name, fb) = match self.view_mode {
+                    super::grid::ViewMode::List => ("view-list-details", "≡"),
+                    super::grid::ViewMode::Icons => ("view-grid", "⊞"),
+                    super::grid::ViewMode::Compact => ("view-list-compact", "⋮"),
+                };
+                let tip = format!("Вид: {} (нажмите для переключения)", self.view_mode.label());
+                div()
+                    .id("view-cycle")
+                    .size(px(28.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_md()
+                    .flex_shrink_0()
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgb(BORDER)))
+                    .child(symbolic(icon_name, fb, rgb(TEXT)))
+                    .tooltip(tooltip(tip))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        let next = this.view_mode.next();
+                        this.set_view(next, cx);
+                    }))
+            })
+            .child(
+                div()
+                    .id("panel")
+                    .size(px(28.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_md()
+                    .flex_shrink_0()
+                    .cursor_pointer()
+                    .border_1()
+                    .border_color(rgb(if self.config.panel_visible {
+                        ACCENT
+                    } else {
+                        PANEL
+                    }))
+                    .when(self.config.panel_visible, |d| d.bg(rgb(SEL_BG)))
+                    .when(!self.config.panel_visible, |d| {
+                        d.hover(|s| s.bg(rgb(BORDER)))
+                    })
+                    .tooltip(tooltip("Анализ диска и свойства (Ctrl+I)"))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_panel(cx)))
+                    .child(disk_chart_icon(self.config.panel_visible)),
+            )
+    }
+
+    /// Панель вкладок под панелью инструментов (показывается, когда вкладок больше одной).
+    pub(super) fn render_tabs(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.tabs.len() <= 1 || self.pick.is_some() {
+            return None;
+        }
+        let mut bar = div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .px_2()
+            .h(px(30.))
+            .flex_shrink_0()
+            .bg(rgb(PANEL))
+            .border_b_1()
+            .border_color(rgb(BORDER))
+            .overflow_hidden();
+        for (i, tab) in self.tabs.iter().enumerate() {
+            let active = i == self.active_tab;
+            bar = bar.child(
+                div()
+                    .id(("tab", i))
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .h(px(24.))
+                    .max_w(px(180.))
+                    .min_w(px(72.))
+                    .px_2()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .text_size(px(12.))
+                    .when(active, |d| {
+                        d.bg(rgb(SEL_BG))
+                            .text_color(rgb(TEXT))
+                            .border_1()
+                            .border_color(rgb(ACCENT))
+                    })
+                    .when(!active, |d| {
+                        d.text_color(rgb(DIM)).hover(|s| s.bg(rgb(BORDER)))
+                    })
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.switch_tab(i, cx);
+                    }))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .whitespace_nowrap()
+                            .child(tab.title.clone()),
+                    )
+                    .child(
+                        div()
+                            .id(("tab-close", i))
+                            .size(px(16.))
+                            .flex()
+                            .flex_shrink_0()
+                            .items_center()
+                            .justify_center()
+                            .rounded_sm()
+                            .text_color(rgb(DIM))
+                            .hover(|s| s.bg(rgb(BORDER)).text_color(rgb(TEXT)))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                                    cx.stop_propagation();
+                                    this.close_tab_at(i, window, cx);
+                                }),
+                            )
+                            .child("×"),
+                    ),
+            );
+        }
+        bar = bar.child(
+            div()
+                .id("tab-new")
+                .size(px(24.))
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .justify_center()
+                .rounded_md()
+                .cursor_pointer()
+                .text_color(rgb(DIM))
+                .hover(|s| s.bg(rgb(BORDER)).text_color(rgb(TEXT)))
+                .tooltip(tooltip("Новая вкладка (Ctrl+T)"))
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.new_tab(cx)))
+                .child("+"),
+        );
+        Some(bar.into_any_element())
     }
 
     /// Путь кнопками, как в Thunar; по `Ctrl+L` или щелчку по пустому месту — поле ввода.
@@ -244,28 +403,28 @@ impl FilesWindow {
                 .text_size(px(11.))
                 .child(t)
         };
-        let mut col = div()
-            .id("sidebar")
-            .flex()
-            .flex_col()
-            .w(px(self.config.sidebar_width as f32))
-            .flex_shrink_0()
-            .overflow_y_scroll()
-            .bg(rgb(PANEL))
-            .border_r_1()
-            .border_color(rgb(BORDER))
-            .pb_2()
-            .child(heading("Места"));
+        let mut places_box =
+            super::dnd::bookmark_drop_target(div().flex().flex_col().child(heading("Места")), cx);
 
         for (i, place) in self.places.iter().enumerate() {
             let active = place.target == self.location;
             let target = place.target.clone();
+            let menu_target = place.target.clone();
             let icon_path = icons::icons().lookup(&[place.icon.as_str(), "folder"], 16);
-            col = col.child(
+            places_box = places_box.child(
                 super::dnd::drop_target(side_row(("place", i), active), place.target.clone(), cx)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.navigate(target.clone(), cx)
                     }))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            if let Target::Dir(ref p) = menu_target {
+                                this.open_place_menu(p.clone(), ev.position, cx);
+                            }
+                        }),
+                    )
                     .child(icon(icon_path.as_ref(), 16.))
                     .child(
                         div()
@@ -278,14 +437,22 @@ impl FilesWindow {
             );
         }
 
-        col = col
+        div()
+            .id("sidebar")
+            .flex()
+            .flex_col()
+            .w(px(self.config.sidebar_width as f32))
+            .flex_shrink_0()
+            .overflow_y_scroll()
+            .bg(rgb(PANEL))
+            .border_r_1()
+            .border_color(rgb(BORDER))
+            .pb_2()
+            .child(places_box)
             .child(heading("Устройства"))
-            .children(self.render_devices(cx));
-        let network = self.render_network(cx);
-        if !network.is_empty() {
-            col = col.child(heading("Сеть")).children(network);
-        }
-        col
+            .children(self.render_devices(cx))
+            .child(heading("Сеть"))
+            .children(self.render_network(cx))
     }
 
     pub(super) fn render_list(
@@ -576,10 +743,8 @@ impl FilesWindow {
                 )
             } else {
                 let mut s = format!("«{}» ({})  {}", e.name, human_size(e.size), r.kind);
-                if e.is_symlink
-                    && let Ok(t) = std::fs::read_link(&e.path)
-                {
-                    s.push_str(&format!("  →  {}", t.display()));
+                if let Some(t) = &r.link_target {
+                    s.push_str(&format!("  →  {t}"));
                 }
                 s
             }
@@ -852,6 +1017,21 @@ fn cell(w: f32) -> gpui::Div {
         .overflow_hidden()
         .whitespace_nowrap()
         .text_ellipsis()
+}
+
+/// Иконка «Анализ диска» — три вертикальных столбца разной высоты.
+fn disk_chart_icon(active: bool) -> impl IntoElement {
+    let color = rgb(if active { ACCENT } else { TEXT });
+    div()
+        .w(px(16.))
+        .h(px(14.))
+        .flex()
+        .items_end()
+        .justify_center()
+        .gap(px(2.))
+        .child(div().w(px(3.)).h(px(7.)).rounded_sm().bg(color))
+        .child(div().w(px(3.)).h(px(13.)).rounded_sm().bg(color))
+        .child(div().w(px(3.)).h(px(10.)).rounded_sm().bg(color))
 }
 
 fn placeholder(text: String) -> AnyElement {

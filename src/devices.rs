@@ -6,17 +6,20 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
 
+use futures::channel::mpsc;
 use zbus::blocking::Connection;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
 const SERVICE: &str = "org.freedesktop.UDisks2";
 const BLOCK: &str = "org.freedesktop.UDisks2.Block";
 const FILESYSTEM: &str = "org.freedesktop.UDisks2.Filesystem";
+const ENCRYPTED: &str = "org.freedesktop.UDisks2.Encrypted";
 const DRIVE: &str = "org.freedesktop.UDisks2.Drive";
 const LOOP: &str = "org.freedesktop.UDisks2.Loop";
 
-/// Раздел с файловой системой, который можно показать в «Устройствах».
+/// Раздел с файловой системой или зашифрованный том LUKS для «Устройств».
 #[derive(Debug, Clone, PartialEq)]
 pub struct Volume {
     /// Объект UDisks2 (`/org/freedesktop/UDisks2/block_devices/sdb1`).
@@ -37,6 +40,14 @@ pub struct Volume {
     pub system: bool,
     /// Образ диска, подключённый пользователем (`udisksctl loop-setup`, «Подключить образ»).
     pub is_loop: bool,
+    /// Зашифрованный том LUKS (заблокированный контейнер или его расшифрованный раздел).
+    pub encrypted: bool,
+    /// Зашифрованный контейнер сейчас заблокирован (нужно вызвать [`unlock`]).
+    pub locked: bool,
+    /// Объект расшифрованного устройства (`CleartextDevice`), если контейнер разблокирован.
+    pub cleartext_device: Option<String>,
+    /// Объект зашифрованного контейнера (`CryptoBackingDevice`), если это расшифрованный том.
+    pub crypto_backing: Option<String>,
 }
 
 impl Volume {
@@ -141,33 +152,77 @@ pub fn volumes() -> Result<Vec<Volume>, String> {
     let objects = om
         .get_managed_objects()
         .map_err(|e| format!("UDisks2 недоступен: {e}"))?;
+    let uid = unsafe { libc::getuid() } as u64;
+    Ok(parse_objects(
+        &objects
+            .into_iter()
+            .map(|(p, ifs)| {
+                (
+                    p.as_str().to_string(),
+                    ifs.into_iter()
+                        .map(|(n, props)| (n.as_str().to_string(), props))
+                        .collect(),
+                )
+            })
+            .collect(),
+        uid,
+    ))
+}
 
-    let drives: HashMap<String, &Props> = objects
+type ObjectMap = HashMap<String, HashMap<String, Props>>;
+
+fn parse_objects(objects: &ObjectMap, uid: u64) -> Vec<Volume> {
+    let drives: HashMap<&str, &Props> = objects
         .iter()
-        .filter_map(|(path, ifs)| {
-            ifs.iter()
-                .find(|(n, _)| n.as_str() == DRIVE)
-                .map(|(_, p)| (path.as_str().to_string(), p))
-        })
+        .filter_map(|(path, ifs)| ifs.get(DRIVE).map(|p| (path.as_str(), p)))
+        .collect();
+    let blocks: HashMap<&str, &Props> = objects
+        .iter()
+        .filter_map(|(path, ifs)| ifs.get(BLOCK).map(|p| (path.as_str(), p)))
         .collect();
 
     let mut out: Vec<Volume> = objects
         .iter()
         .filter_map(|(path, ifs)| {
-            let block = ifs.iter().find(|(n, _)| n.as_str() == BLOCK)?.1;
+            let block = ifs.get(BLOCK)?;
             // Size 0 — пустой узел (`/dev/loop0` без образа, кардридер без карты).
-            if as_string(block, "IdUsage") != "filesystem"
-                || as_bool(block, "HintIgnore")
-                || as_u64(block, "Size") == 0
+            if as_bool(block, "HintIgnore") || as_u64(block, "Size") == 0 {
+                return None;
+            }
+            let usage = as_string(block, "IdUsage");
+            let enc = ifs.get(ENCRYPTED);
+            let is_fs = usage == "filesystem";
+            let is_luks = enc.is_some() || usage == "crypto";
+            if !is_fs && !is_luks {
+                return None;
+            }
+
+            // Если это зашифрованный контейнер LUKS и он уже разблокирован в файловую систему,
+            // в боковой панели показываем расшифрованный том (чтобы не дублировать строку).
+            let cleartext_device = enc.and_then(|e| as_path(e, "CleartextDevice"));
+            if is_luks
+                && !is_fs
+                && let Some(ref ct) = cleartext_device
+                && objects
+                    .get(ct)
+                    .and_then(|m| m.get(BLOCK))
+                    .is_some_and(|b| as_string(b, "IdUsage") == "filesystem")
             {
                 return None;
             }
-            let fs = ifs
-                .iter()
-                .find(|(n, _)| n.as_str() == FILESYSTEM)
-                .map(|(_, p)| p);
-            let drive_path = as_path(block, "Drive");
-            let drive = drive_path.as_ref().and_then(|d| drives.get(d)).copied();
+
+            let crypto_backing = as_path(block, "CryptoBackingDevice");
+            let encrypted = is_luks || crypto_backing.is_some();
+            let locked = is_luks && !is_fs && cleartext_device.is_none();
+
+            let fs = ifs.get(FILESYSTEM);
+            let drive_path = as_path(block, "Drive").or_else(|| {
+                crypto_backing
+                    .as_deref()
+                    .and_then(|b| blocks.get(b))
+                    .and_then(|b| as_path(b, "Drive"))
+            });
+            let drive = drive_path.as_deref().and_then(|d| drives.get(d)).copied();
             let removable =
                 drive.is_some_and(|d| as_bool(d, "Removable") || as_bool(d, "MediaRemovable"));
             let system = as_bool(block, "HintSystem");
@@ -176,8 +231,7 @@ pub fn volumes() -> Result<Vec<Volume>, String> {
                 return None;
             }
             // Образ, подключённый другим пользователем, — не наш.
-            let lp = ifs.iter().find(|(n, _)| n.as_str() == LOOP).map(|(_, p)| p);
-            let uid = unsafe { libc::getuid() } as u64;
+            let lp = ifs.get(LOOP);
             if lp.is_some_and(|l| as_u64(l, "SetupByUID") != uid) {
                 return None;
             }
@@ -186,7 +240,7 @@ pub fn volumes() -> Result<Vec<Volume>, String> {
                 label = as_string(block, "HintName");
             }
             Some(Volume {
-                object: path.as_str().to_string(),
+                object: path.clone(),
                 device: Some(as_bytes_string(block, "PreferredDevice"))
                     .filter(|d| !d.is_empty())
                     .unwrap_or_else(|| as_bytes_string(block, "Device")),
@@ -207,11 +261,15 @@ pub fn volumes() -> Result<Vec<Volume>, String> {
                     .unwrap_or_default(),
                 system,
                 is_loop: lp.is_some(),
+                encrypted,
+                locked,
+                cleartext_device,
+                crypto_backing,
             })
         })
         .collect();
     out.sort_by(|a, b| a.device.cmp(&b.device));
-    Ok(out)
+    out
 }
 
 /// Точка монтирования, которую стоит показывать как отдельное устройство (правило GIO).
@@ -295,13 +353,30 @@ pub fn eject(volume: &Volume, all: &[Volume]) -> Result<(), String> {
         return Ok(());
     }
     let Some(drive) = &volume.drive else {
-        return unmount(volume);
+        if volume.mount_point.is_some() || volume.crypto_backing.is_none() {
+            unmount(volume)?;
+        }
+        if let Some(backing) = volume.crypto_backing.as_deref() {
+            lock(backing)?;
+        }
+        return Ok(());
     };
     for v in all
         .iter()
         .filter(|v| v.drive.as_ref() == Some(drive) && v.mount_point.is_some())
     {
         unmount(v)?;
+    }
+    // Блокируем разблокированные LUKS-контейнеры на этом диске перед отключением питания.
+    let mut locked_backings = std::collections::HashSet::new();
+    for backing in std::iter::once(volume)
+        .chain(all.iter())
+        .filter(|v| v.drive.as_ref() == Some(drive))
+        .filter_map(|v| v.crypto_backing.as_deref())
+    {
+        if locked_backings.insert(backing) {
+            lock(backing)?;
+        }
     }
     let conn = system_bus()?;
     let method = if volume.can_power_off {
@@ -322,34 +397,117 @@ pub fn eject(volume: &Volume, all: &[Volume]) -> Result<(), String> {
     Ok(())
 }
 
-/// Следит за UDisks2 (устройство подключили, вынули, смонтировали) и вызывает `on_change`.
-/// Поток живёт, пока жив процесс; без UDisks2 сразу завершается.
-pub fn watch(on_change: impl Fn() + Send + 'static) {
-    std::thread::Builder::new()
-        .name("conchy-files-udisks".into())
-        .spawn(move || {
-            let Ok(conn) = Connection::system() else {
-                return;
-            };
-            let Ok(rule) = zbus::MatchRule::builder()
-                .msg_type(zbus::message::Type::Signal)
-                .sender(SERVICE)
-                .map(|b| b.build())
-            else {
-                return;
-            };
-            let Ok(iter) = zbus::blocking::MessageIterator::for_match_rule(rule, &conn, Some(64))
-            else {
-                return;
-            };
-            for msg in iter {
-                if msg.is_err() {
-                    break;
+/// Разблокирует зашифрованный том LUKS (`org.freedesktop.UDisks2.Encrypted.Unlock`).
+/// Возвращает путь объекта расшифрованного устройства (CleartextDevice).
+pub fn unlock(object_path: &str, passphrase: &str) -> Result<String, String> {
+    let conn = system_bus()?;
+    let reply = conn
+        .call_method(
+            Some(SERVICE),
+            object_path,
+            Some(ENCRYPTED),
+            "Unlock",
+            &(passphrase, no_options()),
+        )
+        .map_err(clean)?;
+    reply
+        .body()
+        .deserialize::<OwnedObjectPath>()
+        .map(|p| p.as_str().to_string())
+        .map_err(|e| e.to_string())
+}
+
+/// Блокирует ранее разблокированный том LUKS (`org.freedesktop.UDisks2.Encrypted.Lock`).
+pub fn lock(object_path: &str) -> Result<(), String> {
+    let conn = system_bus()?;
+    conn.call_method(
+        Some(SERVICE),
+        object_path,
+        Some(ENCRYPTED),
+        "Lock",
+        &(no_options(),),
+    )
+    .map_err(clean)?;
+    Ok(())
+}
+
+type Listener = Box<dyn Fn() -> bool + Send>;
+
+#[derive(Default)]
+struct WatcherHub {
+    listeners: Mutex<Vec<Listener>>,
+}
+
+impl WatcherHub {
+    fn add(&self, cb: Listener) {
+        self.listeners.lock().unwrap().push(cb);
+    }
+
+    fn broadcast(&self) {
+        self.listeners.lock().unwrap().retain(|cb| cb());
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.listeners.lock().unwrap().len()
+    }
+}
+
+fn shared_hub() -> &'static WatcherHub {
+    static HUB: OnceLock<WatcherHub> = OnceLock::new();
+    HUB.get_or_init(|| {
+        let hub = WatcherHub::default();
+        std::thread::Builder::new()
+            .name("conchy-files-udisks".into())
+            .spawn(|| {
+                let Ok(conn) = Connection::system() else {
+                    return;
+                };
+                let Ok(rule) = zbus::MatchRule::builder()
+                    .msg_type(zbus::message::Type::Signal)
+                    .sender(SERVICE)
+                    .map(|b| b.build())
+                else {
+                    return;
+                };
+                let Ok(iter) =
+                    zbus::blocking::MessageIterator::for_match_rule(rule, &conn, Some(64))
+                else {
+                    return;
+                };
+                for msg in iter {
+                    if msg.is_err() {
+                        break;
+                    }
+                    shared_hub().broadcast();
                 }
-                on_change();
-            }
-        })
-        .ok();
+            })
+            .ok();
+        hub
+    })
+}
+
+/// Подписка на сигналы UDisks2 через единый фоновый поток на процесс.
+/// Когда возвращённый ресивер удаляется (окно закрылось), подписка автоматически
+/// очищается при следующем событии — потоки и D-Bus соединения не текут.
+pub fn subscribe() -> mpsc::UnboundedReceiver<()> {
+    let (tx, rx) = mpsc::unbounded();
+    watch_while(move || tx.unbounded_send(()).is_ok());
+    rx
+}
+
+/// Подписка на сигналы UDisks2 с колбэком; если он возвращает `false`, подписка снимается.
+pub fn watch_while(on_change: impl Fn() -> bool + Send + 'static) {
+    shared_hub().add(Box::new(on_change));
+}
+
+/// Следит за UDisks2 (устройство подключили, вынули, смонтировали) и вызывает `on_change`.
+/// Использует единый фоновый поток и одно системное соединение D-Bus на весь процесс.
+pub fn watch(on_change: impl Fn() + Send + 'static) {
+    watch_while(move || {
+        on_change();
+        true
+    });
 }
 
 #[cfg(test)]
@@ -371,7 +529,122 @@ mod tests {
             model: String::new(),
             system: false,
             is_loop: false,
+            encrypted: false,
+            locked: false,
+            cleartext_device: None,
+            crypto_backing: None,
         }
+    }
+
+    #[test]
+    fn watcher_prunes_closed_subscribers() {
+        let hub = WatcherHub::default();
+        let (tx1, mut rx1) = mpsc::unbounded();
+        let (tx2, rx2) = mpsc::unbounded();
+        hub.add(Box::new(move || tx1.unbounded_send(()).is_ok()));
+        hub.add(Box::new(move || tx2.unbounded_send(()).is_ok()));
+        assert_eq!(hub.len(), 2);
+
+        drop(rx2);
+        hub.broadcast();
+        assert_eq!(hub.len(), 1, "закрытый канал должен удалиться");
+        assert!(rx1.try_recv().is_ok());
+
+        drop(rx1);
+        hub.broadcast();
+        assert_eq!(hub.len(), 0);
+    }
+
+    fn prop_str(s: &str) -> OwnedValue {
+        OwnedValue::from(zbus::zvariant::Str::from(s))
+    }
+
+    fn prop_bytes(b: &[u8]) -> OwnedValue {
+        Value::from(b.to_vec()).try_into().unwrap()
+    }
+
+    fn prop_path(p: &str) -> OwnedValue {
+        Value::from(OwnedObjectPath::try_from(p).unwrap())
+            .try_into()
+            .unwrap()
+    }
+
+    #[test]
+    fn parses_locked_and_unlocked_luks_volumes() {
+        let drive_path = "/org/freedesktop/UDisks2/drives/usb0";
+        let luks_path = "/org/freedesktop/UDisks2/block_devices/sdb1";
+        let dm_path = "/org/freedesktop/UDisks2/block_devices/dm_2d0";
+
+        let mut drive_props = Props::new();
+        drive_props.insert("Removable".into(), OwnedValue::from(true));
+        drive_props.insert("CanPowerOff".into(), OwnedValue::from(true));
+        drive_props.insert("Vendor".into(), prop_str("SanDisk"));
+        drive_props.insert("Model".into(), prop_str("Extreme"));
+
+        let mut luks_block = Props::new();
+        luks_block.insert("IdUsage".into(), prop_str("crypto"));
+        luks_block.insert("IdType".into(), prop_str("crypto_LUKS"));
+        luks_block.insert("IdLabel".into(), prop_str("Vault"));
+        luks_block.insert("Size".into(), OwnedValue::from(16u64 << 30));
+        luks_block.insert("Device".into(), prop_bytes(b"/dev/sdb1\0"));
+        luks_block.insert("Drive".into(), prop_path(drive_path));
+
+        let mut enc_locked = Props::new();
+        enc_locked.insert("CleartextDevice".into(), prop_path("/"));
+
+        let mut objects = ObjectMap::new();
+        objects.insert(
+            drive_path.into(),
+            HashMap::from([(DRIVE.into(), drive_props.clone())]),
+        );
+        objects.insert(
+            luks_path.into(),
+            HashMap::from([
+                (BLOCK.into(), luks_block.clone()),
+                (ENCRYPTED.into(), enc_locked),
+            ]),
+        );
+
+        let vols = parse_objects(&objects, 1000);
+        assert_eq!(vols.len(), 1);
+        assert_eq!(vols[0].object, luks_path);
+        assert_eq!(vols[0].label, "Vault");
+        assert!(vols[0].encrypted && vols[0].locked);
+        assert!(vols[0].cleartext_device.is_none());
+        assert!(vols[0].removable && vols[0].can_eject());
+
+        // Теперь разблокированный том: у контейнера CleartextDevice указывает на dm-0.
+        let mut enc_unlocked = Props::new();
+        enc_unlocked.insert("CleartextDevice".into(), prop_path(dm_path));
+        objects
+            .get_mut(luks_path)
+            .unwrap()
+            .insert(ENCRYPTED.into(), enc_unlocked);
+
+        let mut dm_block = Props::new();
+        dm_block.insert("IdUsage".into(), prop_str("filesystem"));
+        dm_block.insert("IdType".into(), prop_str("ext4"));
+        dm_block.insert("IdLabel".into(), prop_str("SecretFS"));
+        dm_block.insert("Size".into(), OwnedValue::from(16u64 << 30));
+        dm_block.insert("Device".into(), prop_bytes(b"/dev/dm-0\0"));
+        dm_block.insert("Drive".into(), prop_path("/"));
+        dm_block.insert("CryptoBackingDevice".into(), prop_path(luks_path));
+
+        objects.insert(
+            dm_path.into(),
+            HashMap::from([(BLOCK.into(), dm_block), (FILESYSTEM.into(), Props::new())]),
+        );
+
+        let vols = parse_objects(&objects, 1000);
+        assert_eq!(vols.len(), 1, "заблокированный контейнер не дублируется");
+        assert_eq!(vols[0].object, dm_path);
+        assert_eq!(vols[0].label, "SecretFS");
+        assert!(vols[0].encrypted && !vols[0].locked);
+        assert_eq!(vols[0].crypto_backing.as_deref(), Some(luks_path));
+        assert!(
+            vols[0].removable,
+            "свойства диска наследуются от контейнера"
+        );
     }
 
     #[test]

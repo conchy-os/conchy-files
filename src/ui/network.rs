@@ -57,7 +57,15 @@ impl FilesWindow {
         .detach();
     }
 
-    fn unmount_remote(&mut self, mp: PathBuf, cx: &mut Context<Self>) {
+    pub(super) fn open_connect_dialog(&mut self, cx: &mut Context<Self>) {
+        self.dialog = Some(Dialog::Connect {
+            field: TextField::new("", 0..0),
+            error: None,
+        });
+        cx.notify();
+    }
+
+    pub(super) fn unmount_remote(&mut self, mp: PathBuf, cx: &mut Context<Self>) {
         if self.current_dir().is_some_and(|c| c.starts_with(&mp)) {
             self.navigate(Target::Dir(places::home()), cx);
         }
@@ -81,10 +89,11 @@ impl FilesWindow {
         .detach();
     }
 
-    /// Раздел «Сеть»: подключённые сетевые папки с кнопкой отключения.
+    /// Раздел «Сеть»: подключённые сетевые папки с кнопкой отключения + «Подключиться к серверу…».
     pub(super) fn render_network(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let cur = self.current_dir().map(PathBuf::from);
-        self.remotes
+        let mut out: Vec<AnyElement> = self
+            .remotes
             .iter()
             .enumerate()
             .map(|(i, mp)| {
@@ -98,13 +107,24 @@ impl FilesWindow {
                 let target = Target::Dir(mp.clone());
                 let active = cur.as_ref().is_some_and(|c| c.starts_with(mp));
                 let path = mp.clone();
+                let path_right = mp.clone();
                 let icon_path = conchy_files::icons::icons()
                     .lookup(&["folder-remote", "network-server", "folder"], 16);
                 side_row(("remote", i), active)
-                    .tooltip(tooltip(format!("{scheme}://{label}\n{}", mp.display())))
+                    .tooltip(tooltip(format!(
+                        "{scheme}://{label}\n{}\nПКМ — отключить",
+                        mp.display()
+                    )))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.navigate(target.clone(), cx)
                     }))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.unmount_remote(path_right.clone(), cx);
+                        }),
+                    )
                     .child(icon(icon_path.as_ref(), 16.))
                     .child(
                         div()
@@ -137,6 +157,29 @@ impl FilesWindow {
                     )
                     .into_any_element()
             })
-            .collect()
+            .collect();
+
+        out.push(
+            side_row("connect-server", false)
+                .tooltip(tooltip(
+                    "Подключиться по sftp://, smb://, ftp://, dav:// или davs://",
+                ))
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.open_connect_dialog(cx);
+                }))
+                .child(symbolic("network-workgroup", "🌐", rgb(super::DIM)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .whitespace_nowrap()
+                        .text_color(rgb(super::DIM))
+                        .child("Подключиться к серверу…"),
+                )
+                .into_any_element(),
+        );
+        out
     }
 }

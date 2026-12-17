@@ -11,11 +11,12 @@ use std::sync::Arc;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use conchy_files::archive;
 use conchy_files::model::human_size;
 use conchy_files::ops::{
     self, Answer, Asker, Conflict, JobProgress, Mode, Outcome, Record, Resolution,
 };
-use conchy_files::places::Target;
+use conchy_files::places::{self, Target};
 use conchy_files::trash::TrashedItem;
 use gpui::{ClipboardItem, Context, Pixels, Point, Task, Timer};
 
@@ -62,6 +63,18 @@ pub(super) enum Cmd {
     View(super::grid::ViewMode),
     /// Пользовательское действие из `files.kdl` (индекс в `custom`).
     Custom(usize),
+    /// Закрепить / открепить папку в боковой панели «Места».
+    TogglePin,
+    /// Команды контекстного меню закреплённой закладки в боковой панели.
+    BookmarkOpen,
+    BookmarkRename,
+    BookmarkMoveUp,
+    BookmarkMoveDown,
+    BookmarkRemove,
+    /// Архивы: распаковать сюда, в подпапку, сжать выделенное.
+    ExtractHere,
+    ExtractSubdir,
+    Compress,
 }
 
 /// Что лежит в буфере обмена приложения.
@@ -77,6 +90,8 @@ pub(super) struct ConflictRequest {
     /// «Размер · дата» для того, что уже лежит на месте, и для нового.
     pub dst_info: String,
     pub src_info: String,
+    /// Является ли существующий целевой путь символической ссылкой (вычисляется в фоне).
+    pub dst_is_symlink: bool,
     pub reply: mpsc::Sender<Answer>,
 }
 
@@ -111,10 +126,12 @@ impl Asker for UiAsker {
             apply_to_all: false,
         };
         let (tx, rx) = mpsc::channel();
+        let dst_is_symlink = fs::symlink_metadata(&c.dst).is_ok_and(|m| m.file_type().is_symlink());
         let req = ConflictRequest {
             conflict: c.clone(),
             dst_info: describe(&c.dst),
             src_info: describe(&c.src),
+            dst_is_symlink,
             reply: tx,
         };
         if self.0.send(req).is_err() {
@@ -385,8 +402,238 @@ impl FilesWindow {
             Cmd::OpenDevice(_) | Cmd::Mount(_) | Cmd::Unmount(_) | Cmd::Eject(_) => {
                 self.device_cmd(cmd, cx)
             }
+            Cmd::TogglePin => {
+                let rows = self.selected_rows();
+                let dir = match rows[..] {
+                    [ix] if self.rows[ix].entry.is_dir => Some(self.rows[ix].entry.path.clone()),
+                    _ => self.current_dir().map(Path::to_path_buf),
+                };
+                if let Some(dir) = dir {
+                    self.toggle_bookmark_for(&dir, cx);
+                }
+            }
+            Cmd::BookmarkOpen => {
+                if let Some(p) = self.menu_place.take() {
+                    self.navigate(Target::Dir(p), cx);
+                }
+            }
+            Cmd::BookmarkRename => {
+                if let Some(p) = self.menu_place.take() {
+                    let current_name = self
+                        .places
+                        .iter()
+                        .find(|pl| pl.target == Target::Dir(p.clone()))
+                        .map(|pl| pl.name.clone())
+                        .unwrap_or_else(|| places::display_name(&p));
+                    let len = current_name.len();
+                    self.dialog = Some(Dialog::Name {
+                        purpose: NamePurpose::RenameBookmark(p),
+                        field: TextField::new(current_name, 0..len),
+                        error: None,
+                    });
+                }
+            }
+            Cmd::BookmarkMoveUp => {
+                if let Some(p) = self.menu_place.take() {
+                    let _ = places::move_bookmark(&p, -1);
+                    self.places = places::places();
+                }
+            }
+            Cmd::BookmarkMoveDown => {
+                if let Some(p) = self.menu_place.take() {
+                    let _ = places::move_bookmark(&p, 1);
+                    self.places = places::places();
+                }
+            }
+            Cmd::BookmarkRemove => {
+                if let Some(p) = self.menu_place.take() {
+                    match places::remove_bookmark(&p) {
+                        Ok(()) => {
+                            self.places = places::places();
+                            self.notice("Откреплено из боковой панели", cx);
+                        }
+                        Err(e) => self.notice(format!("Не удалось открепить: {e}"), cx),
+                    }
+                }
+            }
+            Cmd::ExtractHere | Cmd::ExtractSubdir => {
+                let rows = self.selected_rows();
+                let Some(parent) = self.current_dir().map(Path::to_path_buf) else {
+                    return;
+                };
+                if let [ix] = rows[..] {
+                    let src = self.rows[ix].entry.path.clone();
+                    if archive::is_archive(&src) {
+                        let dest = if cmd == Cmd::ExtractSubdir {
+                            parent.join(archive::archive_stem(&src))
+                        } else {
+                            parent
+                        };
+                        self.extract_archive_bg(src, dest, cx);
+                    }
+                }
+            }
+            Cmd::Compress => {
+                let sources = self.target_paths();
+                let Some(parent) = self.current_dir().map(Path::to_path_buf) else {
+                    return;
+                };
+                if sources.is_empty() {
+                    return;
+                }
+                let base = if sources.len() == 1 {
+                    let name = ops::display_name(&sources[0]);
+                    let is_dir = sources[0].is_dir();
+                    let stem = String::from_utf8_lossy(ops::split_ext(name.as_bytes(), is_dir).0)
+                        .into_owned();
+                    if stem.is_empty() { name } else { stem }
+                } else {
+                    places::display_name(&parent)
+                };
+                let default = format!("{base}.tar.gz");
+                let sel_end = base.len().min(default.len());
+                self.dialog = Some(Dialog::Name {
+                    purpose: NamePurpose::Compress { parent, sources },
+                    field: TextField::new(default, 0..sel_end),
+                    error: None,
+                });
+            }
         }
         cx.notify();
+    }
+
+    pub(super) fn toggle_current_bookmark(&mut self, cx: &mut Context<Self>) {
+        if let Some(dir) = self.current_dir().map(Path::to_path_buf) {
+            self.toggle_bookmark_for(&dir, cx);
+        }
+    }
+
+    fn toggle_bookmark_for(&mut self, dir: &Path, cx: &mut Context<Self>) {
+        if places::is_bookmarked(dir) {
+            match places::remove_bookmark(dir) {
+                Ok(()) => {
+                    self.places = places::places();
+                    self.notice("Откреплено из боковой панели", cx);
+                }
+                Err(e) => self.notice(format!("Не удалось открепить: {e}"), cx),
+            }
+        } else {
+            match places::add_bookmark(dir, None) {
+                Ok(()) => {
+                    self.places = places::places();
+                    self.notice("Закреплено в боковой панели", cx);
+                }
+                Err(e) => self.notice(format!("Не удалось закрепить: {e}"), cx),
+            }
+        }
+    }
+
+    /// Контекстное меню для закреплённой закладки в боковой панели «Места».
+    pub(super) fn open_place_menu(
+        &mut self,
+        path: PathBuf,
+        pos: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        if !places::is_bookmarked(&path) {
+            return;
+        }
+        self.menu_place = Some(path);
+        let items = vec![
+            Some(MenuItem::new("Открыть", "", Cmd::BookmarkOpen, true)),
+            None,
+            Some(MenuItem::new(
+                "Переименовать…",
+                "",
+                Cmd::BookmarkRename,
+                true,
+            )),
+            Some(MenuItem::new(
+                "Переместить вверх",
+                "",
+                Cmd::BookmarkMoveUp,
+                true,
+            )),
+            Some(MenuItem::new(
+                "Переместить вниз",
+                "",
+                Cmd::BookmarkMoveDown,
+                true,
+            )),
+            None,
+            Some(MenuItem::new("Открепить", "", Cmd::BookmarkRemove, true)),
+        ];
+        self.menu = Some(Menu { pos, items });
+        cx.notify();
+    }
+
+    /// Распаковывает архив в фоновом потоке и обновляет текущую папку.
+    fn extract_archive_bg(&mut self, src: PathBuf, dest: PathBuf, cx: &mut Context<Self>) {
+        let name = ops::display_name(&src);
+        self.notice(format!("Распаковка «{name}»…"), cx);
+        let job = cx.background_executor().spawn({
+            let src = src.clone();
+            let dest = dest.clone();
+            async move { archive::extract_archive(&src, &dest).map_err(|e| e.to_string()) }
+        });
+        cx.spawn(async move |this, cx| {
+            let res = job.await;
+            let _ = this.update(cx, |this, cx| match res {
+                Ok(()) => {
+                    this.reload(cx);
+                    this.notice(format!("Распаковано: «{name}»"), cx);
+                }
+                Err(e) => {
+                    this.dialog = Some(Dialog::Errors {
+                        title: format!("Не удалось распаковать «{name}»"),
+                        errors: vec![(src, e)],
+                    });
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Создаёт архив в фоновом потоке и обновляет текущую папку.
+    pub(super) fn compress_archive_bg(
+        &mut self,
+        sources: Vec<PathBuf>,
+        dest: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        let name = ops::display_name(&dest);
+        self.notice(format!("Сжатие в «{name}»…"), cx);
+        let job = cx.background_executor().spawn({
+            let dest = dest.clone();
+            async move { archive::create_archive(&sources, &dest).map_err(|e| e.to_string()) }
+        });
+        cx.spawn(async move |this, cx| {
+            let res = job.await;
+            let _ = this.update(cx, |this, cx| match res {
+                Ok(()) => {
+                    this.load(vec![dest], cx);
+                    this.notice(format!("Архив «{name}» создан"), cx);
+                }
+                Err(e) => {
+                    this.dialog = Some(Dialog::Errors {
+                        title: format!("Не удалось создать архив «{name}»"),
+                        errors: vec![(dest, e)],
+                    });
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn can_paste(&self, cx: &Context<Self>) -> bool {
+        self.clipboard.is_some()
+            || cx
+                .read_from_clipboard()
+                .and_then(|c| c.text())
+                .and_then(|t| parse_paths(&t))
+                .is_some()
     }
 
     fn paste(&mut self, dest: PathBuf, cx: &mut Context<Self>) {
@@ -420,11 +667,14 @@ impl FilesWindow {
         };
         let Some(dir) = dir else { return };
         match terminal(self.config.terminal.clone()) {
-            Some(t) => {
-                if let Err(e) = std::process::Command::new(&t).current_dir(&dir).spawn() {
-                    self.notice(format!("Не удалось запустить {t}: {e}"), cx);
+            Some(t) => match std::process::Command::new(&t).current_dir(&dir).spawn() {
+                Ok(mut child) => {
+                    std::thread::spawn(move || {
+                        let _ = child.wait();
+                    });
                 }
-            }
+                Err(e) => self.notice(format!("Не удалось запустить {t}: {e}"), cx),
+            },
             None => self.notice(
                 "Терминал не найден: укажите terminal.command в files.kdl",
                 cx,
@@ -519,20 +769,50 @@ impl FilesWindow {
                     true,
                 )));
             }
+            let can_paste = self.can_paste(cx);
+            let single_archive =
+                single && !single_dir && archive::is_archive(&self.rows[rows[0]].entry.path);
+            let archive_stem =
+                single_archive.then(|| archive::archive_stem(&self.rows[rows[0]].entry.path));
+            let single_dir_pinned =
+                single_dir && places::is_bookmarked(&self.rows[rows[0]].entry.path);
             items.extend(vec![
                 single_dir
                     .then(|| MenuItem::new("Открыть терминал здесь", "", Cmd::OpenTerminal, true)),
+                single_dir.then(|| {
+                    MenuItem::new(
+                        if single_dir_pinned {
+                            "Открепить из боковой панели"
+                        } else {
+                            "Закрепить в боковой панели"
+                        },
+                        "",
+                        Cmd::TogglePin,
+                        true,
+                    )
+                }),
+                None,
+                single_archive
+                    .then(|| MenuItem::new("Распаковать сюда", "", Cmd::ExtractHere, true)),
+                archive_stem.map(|stem| {
+                    MenuItem::new(
+                        format!("Распаковать в «{stem}/»"),
+                        "",
+                        Cmd::ExtractSubdir,
+                        true,
+                    )
+                }),
+                Some(MenuItem::new(
+                    "Сжать в архив…",
+                    "",
+                    Cmd::Compress,
+                    !rows.is_empty(),
+                )),
                 None,
                 Some(MenuItem::new("Вырезать", "Ctrl+X", Cmd::Cut, true)),
                 Some(MenuItem::new("Копировать", "Ctrl+C", Cmd::Copy, true)),
-                single_dir.then(|| {
-                    MenuItem::new(
-                        "Вставить в папку",
-                        "",
-                        Cmd::PasteInto,
-                        self.clipboard.is_some(),
-                    )
-                }),
+                single_dir
+                    .then(|| MenuItem::new("Вставить в папку", "", Cmd::PasteInto, can_paste)),
                 None,
                 Some(MenuItem::new("В корзину", "Delete", Cmd::Trash, true)),
                 Some(
@@ -598,6 +878,8 @@ impl FilesWindow {
                 .danger(),
             )]
         } else {
+            let can_paste = self.can_paste(cx);
+            let cur_pinned = self.current_dir().is_some_and(places::is_bookmarked);
             let undo = self
                 .undo
                 .last()
@@ -616,13 +898,18 @@ impl FilesWindow {
                     true,
                 )),
                 None,
-                Some(MenuItem::new(
-                    "Вставить",
-                    "Ctrl+V",
-                    Cmd::Paste,
-                    self.clipboard.is_some(),
-                )),
+                Some(MenuItem::new("Вставить", "Ctrl+V", Cmd::Paste, can_paste)),
                 None,
+                Some(MenuItem::new(
+                    if cur_pinned {
+                        "Открепить из боковой панели"
+                    } else {
+                        "Закрепить в боковой панели"
+                    },
+                    "Ctrl+D",
+                    Cmd::TogglePin,
+                    self.current_dir().is_some(),
+                )),
                 Some(MenuItem::new(
                     "Открыть терминал здесь",
                     "",

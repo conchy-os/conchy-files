@@ -77,7 +77,12 @@ actions!(
         ViewList,
         ViewCompact,
         SelectLeft,
-        SelectRight
+        SelectRight,
+        NewTab,
+        CloseTab,
+        NextTab,
+        PrevTab,
+        ToggleBookmark
     ]
 );
 
@@ -108,7 +113,11 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("f5", Reload, Some(CTX)),
         KeyBinding::new("ctrl-r", Reload, Some(CTX)),
         KeyBinding::new("ctrl-q", CloseWindow, Some(CTX)),
-        KeyBinding::new("ctrl-w", CloseWindow, Some(CTX)),
+        KeyBinding::new("ctrl-w", CloseTab, Some(CTX)),
+        KeyBinding::new("ctrl-t", NewTab, Some(CTX)),
+        KeyBinding::new("ctrl-tab", NextTab, Some(CTX)),
+        KeyBinding::new("ctrl-shift-tab", PrevTab, Some(CTX)),
+        KeyBinding::new("ctrl-d", ToggleBookmark, Some(CTX)),
         KeyBinding::new("ctrl-a", SelectAll, Some(CTX)),
         KeyBinding::new("escape", Escape, Some(CTX)),
         KeyBinding::new("ctrl-x", CutFiles, Some(CTX)),
@@ -152,6 +161,7 @@ pub(crate) struct Row {
     pub kind: String,
     pub size: String,
     pub date: String,
+    pub link_target: Option<String>,
 }
 
 impl AsRef<Entry> for Row {
@@ -160,15 +170,48 @@ impl AsRef<Entry> for Row {
     }
 }
 
+/// Состояние вкладки: текущее место, история переходов и заголовок.
+#[derive(Clone)]
+pub(crate) struct TabState {
+    pub location: Target,
+    pub back: Vec<Target>,
+    pub forward: Vec<Target>,
+    pub title: String,
+}
+
+impl TabState {
+    fn new(location: Target) -> Self {
+        let title = target_title(&location);
+        Self {
+            location,
+            back: Vec::new(),
+            forward: Vec::new(),
+            title,
+        }
+    }
+}
+
+pub(crate) fn target_title(target: &Target) -> String {
+    match target {
+        Target::Dir(p) if p.parent().is_none() => "Файловая система".into(),
+        Target::Dir(p) => places::display_name(p),
+        Target::Trash => "Корзина".into(),
+    }
+}
+
 pub struct FilesWindow {
     focus: FocusHandle,
     location: Target,
     back: Vec<Target>,
     forward: Vec<Target>,
+    tabs: Vec<TabState>,
+    active_tab: usize,
 
     /// Всё содержимое папки (отсортировано) и индексы видимых строк (без скрытых).
     rows: Vec<Row>,
     visible: Vec<usize>,
+    /// Кэш суммы размеров всех строк (для колонки «% от папки» без пересчёта на каждый кадр).
+    rows_total_bytes: u64,
     sort: Sort,
     show_hidden: bool,
     loading: bool,
@@ -177,6 +220,8 @@ pub struct FilesWindow {
     _load_task: Option<Task<()>>,
     /// (всего, свободно) на разделе текущей папки.
     space: Option<(u64, u64)>,
+    /// Кэш `st_dev` текущей папки (вычисляется в фоне при загрузке, не в `render()`).
+    location_dev: Option<u64>,
 
     /// Выделение по путям: переживает перечитывание папки.
     selected: HashSet<PathBuf>,
@@ -190,12 +235,16 @@ pub struct FilesWindow {
     mounts: Vec<Mount>,
     /// Разделы из UDisks2 (флешки, неподключённые диски, образы).
     volumes: Vec<conchy_files::devices::Volume>,
+    /// Кэш `statvfs` (всего, свободно) по `volume.object`, обновляется в фоне.
+    volume_spaces: HashMap<String, Option<(u64, u64)>>,
     /// UDisks2 доступен; иначе «Устройства» — только по таблице монтирования.
     udisks: bool,
     /// Устройства, которые сейчас подключаются или извлекаются.
     device_busy: HashSet<String>,
     /// Подключённые сетевые папки (точки монтирования FUSE).
     remotes: Vec<PathBuf>,
+    /// Папка закладки, для которой открыто контекстное меню в боковой панели.
+    menu_place: Option<PathBuf>,
     /// Установленные программы для «Открыть с помощью» (читаются в фоне).
     apps: Option<Arc<openwith::AppsIndex>>,
     /// Программы, показанные в открытом контекстном меню.
@@ -267,8 +316,11 @@ impl FilesWindow {
             location: location.clone(),
             back: Vec::new(),
             forward: Vec::new(),
+            tabs: vec![TabState::new(location.clone())],
+            active_tab: 0,
             rows: Vec::new(),
             visible: Vec::new(),
+            rows_total_bytes: 0,
             sort: sort_from(&config),
             show_hidden: config.show_hidden,
             loading: false,
@@ -276,6 +328,7 @@ impl FilesWindow {
             load_gen: 0,
             _load_task: None,
             space: None,
+            location_dev: None,
             selected: HashSet::new(),
             cursor: None,
             anchor: None,
@@ -283,11 +336,13 @@ impl FilesWindow {
             typeahead: (String::new(), Instant::now()),
             location_edit: None,
             places: places::places(),
-            mounts: places::mounts(),
+            mounts: Vec::new(),
             volumes: Vec::new(),
+            volume_spaces: HashMap::new(),
             udisks: false,
             device_busy: HashSet::new(),
-            remotes: conchy_files::remote::mounted(),
+            remotes: Vec::new(),
+            menu_place: None,
             apps: None,
             menu_apps: Vec::new(),
             custom: Vec::new(),
@@ -421,14 +476,22 @@ impl FilesWindow {
         let sort = self.sort;
         let special = self.special_icons.clone();
         let count_items = self.config.folder_size == FolderSize::Items;
-        let job = cx
-            .background_executor()
-            .spawn(async move { read_location(&target, &tops, sort, count_items, &special) });
+        let job = cx.background_executor().spawn(async move {
+            let dev = match &target {
+                Target::Dir(p) => {
+                    use std::os::unix::fs::MetadataExt;
+                    std::fs::metadata(p).ok().map(|m| m.dev())
+                }
+                Target::Trash => None,
+            };
+            let rows = read_location(&target, &tops, sort, count_items, &special);
+            (rows, dev)
+        });
         self._load_task = Some(cx.spawn(async move |this, cx| {
-            let res = job.await;
+            let (res, dev) = job.await;
             let _ = this.update(cx, |this, cx| {
                 if this.load_gen == generation {
-                    this.apply_load(res, select);
+                    this.apply_load(res, dev, select);
                     this.apply_deep_sizes();
                     this.refine_types(cx);
                     cx.notify();
@@ -491,8 +554,14 @@ impl FilesWindow {
         self.load(Vec::new(), cx);
     }
 
-    fn apply_load(&mut self, res: Result<Vec<Row>, String>, select: Vec<PathBuf>) {
+    fn apply_load(
+        &mut self,
+        res: Result<Vec<Row>, String>,
+        dev: Option<u64>,
+        select: Vec<PathBuf>,
+    ) {
         self.loading = false;
+        self.location_dev = dev;
         match res {
             Ok(rows) => {
                 self.rows = rows;
@@ -507,6 +576,7 @@ impl FilesWindow {
             Target::Dir(p) => places::statvfs(p),
             Target::Trash => None,
         };
+        self.recompute_total_bytes();
         self.rebuild_visible();
         let present: HashSet<&Path> = self
             .visible
@@ -540,6 +610,14 @@ impl FilesWindow {
                 self.cursor = None;
             }
         }
+    }
+
+    pub(crate) fn recompute_total_bytes(&mut self) {
+        self.rows_total_bytes = self
+            .rows
+            .iter()
+            .map(|r| r.entry.deep_size.unwrap_or(r.entry.size))
+            .sum();
     }
 
     fn rebuild_visible(&mut self) {
@@ -585,10 +663,10 @@ impl FilesWindow {
     }
 
     /// Раз в 2 секунды обновляет «Устройства» (флешку вставили или извлекли).
+    /// Первый тик идёт сразу в фоне, чтобы не задерживать первую отрисовку окна.
     fn poll_mounts(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
-                Timer::after(Duration::from_secs(2)).await;
                 let (mounts, remotes) = cx
                     .background_executor()
                     .spawn(async { (places::mounts(), conchy_files::remote::mounted()) })
@@ -614,6 +692,7 @@ impl FilesWindow {
                 if !alive {
                     break;
                 }
+                Timer::after(Duration::from_secs(2)).await;
             }
         })
         .detach();
@@ -638,8 +717,11 @@ impl FilesWindow {
             select.push(child.to_path_buf());
         }
         self.location = target;
+        self.location_dev = None;
+        self.sync_active_tab();
         self.rows.clear();
         self.visible.clear();
+        self.rows_total_bytes = 0;
         self.selected.clear();
         self.cursor = None;
         self.anchor = None;
@@ -684,6 +766,80 @@ impl FilesWindow {
             }
         })
         .detach();
+    }
+
+    fn sync_active_tab(&mut self) {
+        if let Some(tab) = self.tabs.get_mut(self.active_tab) {
+            tab.location = self.location.clone();
+            tab.back = self.back.clone();
+            tab.forward = self.forward.clone();
+            tab.title = target_title(&self.location);
+        }
+    }
+
+    pub(crate) fn new_tab(&mut self, cx: &mut Context<Self>) {
+        if self.pick.is_some() {
+            return;
+        }
+        self.sync_active_tab();
+        let loc = self.location.clone();
+        let idx = self.active_tab + 1;
+        self.tabs.insert(idx, TabState::new(loc.clone()));
+        self.active_tab = idx;
+        self.back.clear();
+        self.forward.clear();
+        self.set_location(loc, Vec::new(), cx);
+    }
+
+    pub(crate) fn switch_tab(&mut self, idx: usize, cx: &mut Context<Self>) {
+        if idx >= self.tabs.len() || idx == self.active_tab {
+            return;
+        }
+        self.sync_active_tab();
+        self.active_tab = idx;
+        let tab = self.tabs[idx].clone();
+        self.back = tab.back;
+        self.forward = tab.forward;
+        self.set_location(tab.location, Vec::new(), cx);
+    }
+
+    pub(crate) fn close_tab_at(&mut self, idx: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tabs.len() <= 1 {
+            window.remove_window();
+            return;
+        }
+        if idx >= self.tabs.len() {
+            return;
+        }
+        self.sync_active_tab();
+        self.tabs.remove(idx);
+        if idx < self.active_tab {
+            self.active_tab -= 1;
+            cx.notify();
+        } else if idx == self.active_tab {
+            let new_idx = idx.min(self.tabs.len() - 1);
+            self.active_tab = new_idx;
+            let tab = self.tabs[new_idx].clone();
+            self.back = tab.back;
+            self.forward = tab.forward;
+            self.set_location(tab.location, Vec::new(), cx);
+        } else {
+            cx.notify();
+        }
+    }
+
+    fn next_tab(&mut self, cx: &mut Context<Self>) {
+        if self.tabs.len() > 1 {
+            let next = (self.active_tab + 1) % self.tabs.len();
+            self.switch_tab(next, cx);
+        }
+    }
+
+    fn prev_tab(&mut self, cx: &mut Context<Self>) {
+        if self.tabs.len() > 1 {
+            let prev = (self.active_tab + self.tabs.len() - 1) % self.tabs.len();
+            self.switch_tab(prev, cx);
+        }
     }
 
     pub(crate) fn go_back(&mut self, _: &GoBack, _: &mut Window, cx: &mut Context<Self>) {
@@ -801,9 +957,18 @@ impl FilesWindow {
             .position(|&i| self.rows[i].entry.path == *c)
     }
 
+    pub(crate) fn scroll_index(&self, pos: usize) -> usize {
+        if self.view_mode == grid::ViewMode::List {
+            pos
+        } else {
+            pos / self.grid_cols.max(1)
+        }
+    }
+
     fn scroll_to_cursor(&mut self) {
         if let Some(pos) = self.cursor_pos() {
-            self.list_scroll.scroll_to_item(pos, ScrollStrategy::Center);
+            let idx = self.scroll_index(pos);
+            self.list_scroll.scroll_to_item(idx, ScrollStrategy::Center);
         }
     }
 
@@ -873,7 +1038,8 @@ impl FilesWindow {
             self.anchor = Some(path.clone());
         }
         self.cursor = Some(path);
-        self.list_scroll.scroll_to_item(pos, ScrollStrategy::Top);
+        let idx = self.scroll_index(pos);
+        self.list_scroll.scroll_to_item(idx, ScrollStrategy::Top);
         cx.notify();
     }
 
@@ -916,7 +1082,8 @@ impl FilesWindow {
             .position(|&i| self.rows[i].entry.name.to_lowercase().starts_with(&prefix))
         {
             self.click_row(pos, Modifiers::default());
-            self.list_scroll.scroll_to_item(pos, ScrollStrategy::Top);
+            let idx = self.scroll_index(pos);
+            self.list_scroll.scroll_to_item(idx, ScrollStrategy::Top);
         }
         cx.stop_propagation();
         cx.notify();
@@ -959,14 +1126,7 @@ impl FilesWindow {
             }
             _ => {
                 if let Some(f) = &mut self.location_edit {
-                    let m = &ks.modifiers;
-                    if (ks.key == "v" && m.control) || (ks.key == "insert" && m.shift) {
-                        if let Some(t) = cx.read_from_clipboard().and_then(|c| c.text()) {
-                            f.insert(t.lines().next().unwrap_or(""));
-                        }
-                    } else {
-                        f.key(ks);
-                    }
+                    f.handle_key(ks, false, cx);
                 }
             }
         }
@@ -1057,11 +1217,7 @@ impl FilesWindow {
     }
 
     pub(crate) fn location_title(&self) -> String {
-        match &self.location {
-            Target::Dir(p) if p.parent().is_none() => "Файловая система".into(),
-            Target::Dir(p) => places::display_name(p),
-            Target::Trash => "Корзина".into(),
-        }
+        target_title(&self.location)
     }
 
     fn update_title(&mut self, window: &mut Window) {
@@ -1143,12 +1299,20 @@ fn make_row(e: Entry, icon: Option<PathBuf>, kind: String) -> Row {
         Some(_) => "—".into(),
         None => dir::format_date(e.mtime, now),
     };
+    let link_target = if e.is_symlink {
+        std::fs::read_link(&e.path)
+            .ok()
+            .map(|t| t.display().to_string())
+    } else {
+        None
+    };
     Row {
         entry: e,
         icon,
         kind,
         size,
         date,
+        link_target,
     }
 }
 
@@ -1295,6 +1459,16 @@ impl Render for FilesWindow {
                 this.reload(cx);
             }))
             .on_action(cx.listener(|_, _: &CloseWindow, window, _| window.remove_window()))
+            .on_action(cx.listener(|this, _: &NewTab, _, cx| this.new_tab(cx)))
+            .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
+                let idx = this.active_tab;
+                this.close_tab_at(idx, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NextTab, _, cx| this.next_tab(cx)))
+            .on_action(cx.listener(|this, _: &PrevTab, _, cx| this.prev_tab(cx)))
+            .on_action(cx.listener(|this, _: &ToggleBookmark, _, cx| {
+                this.toggle_current_bookmark(cx);
+            }))
             .on_action(cx.listener(|this, _: &SelectAll, _, cx| this.select_all(cx)))
             .on_action(cx.listener(Self::escape))
             .on_action(cx.listener(|this, _: &CutFiles, _, cx| this.run_cmd(actions::Cmd::Cut, cx)))
@@ -1353,6 +1527,7 @@ impl Render for FilesWindow {
             .text_color(rgb(TEXT))
             .text_size(px(self.config.font_size))
             .child(self.render_toolbar(cx))
+            .children(self.render_tabs(cx))
             .child(div().flex().flex_1().min_h_0().child(sidebar).child(list))
             .children(panel)
             .children(pick_bar)

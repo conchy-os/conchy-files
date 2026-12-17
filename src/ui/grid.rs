@@ -22,31 +22,47 @@ pub(super) enum ViewMode {
     Compact,
 }
 
+impl ViewMode {
+    pub fn next(self) -> Self {
+        match self {
+            ViewMode::List => ViewMode::Icons,
+            ViewMode::Icons => ViewMode::Compact,
+            ViewMode::Compact => ViewMode::List,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ViewMode::Icons => "Значки",
+            ViewMode::List => "Подробно",
+            ViewMode::Compact => "Компактный",
+        }
+    }
+}
+
 /// Миниатюры: готовые (`Some`), невозможные (`None`) и очередь на изготовление.
 #[derive(Default)]
 pub(super) struct Thumbs {
     done: HashMap<PathBuf, Option<PathBuf>>,
     queue: Vec<PathBuf>,
     running: bool,
+    generation: u64,
 }
 
 impl Thumbs {
     /// Новая папка — старые ответы не нужны (и могли устареть).
     pub fn clear(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
         self.done.clear();
         self.queue.clear();
+        self.running = false;
     }
 }
 
 impl FilesWindow {
     pub(super) fn set_view(&mut self, mode: ViewMode, cx: &mut Context<Self>) {
         self.view_mode = mode;
-        let name = match mode {
-            ViewMode::Icons => "Значки",
-            ViewMode::List => "Подробно",
-            ViewMode::Compact => "Компактный",
-        };
-        self.notice(format!("Вид: {name}"), cx);
+        self.notice(format!("Вид: {}", mode.label()), cx);
     }
 
     /// Размер плитки (ширина, высота) для текущего вида.
@@ -80,6 +96,7 @@ impl FilesWindow {
             return;
         }
         self.thumbs.running = true;
+        let generation = self.thumbs.generation;
         let batch: Vec<PathBuf> = self
             .thumbs
             .queue
@@ -101,6 +118,9 @@ impl FilesWindow {
         cx.spawn(async move |this, cx| {
             let done = job.await;
             let _ = this.update(cx, |this, cx| {
+                if this.thumbs.generation != generation {
+                    return;
+                }
                 this.thumbs.done.extend(done);
                 this.thumbs.running = false;
                 this.pump_thumbs(cx);

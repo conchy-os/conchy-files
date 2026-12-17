@@ -6,22 +6,78 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex, RwLock};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
-#[derive(Debug, Clone)]
-struct SubDir {
-    path: String,
+#[derive(Debug)]
+struct SubDirSlot {
+    dir: PathBuf,
     min: u32,
     max: u32,
     scalable: bool,
+    /// Карта `имя_без_расширения -> "svg" | "png"`, заполняется лениво одним `read_dir`.
+    files: OnceLock<HashMap<String, &'static str>>,
 }
 
-#[derive(Debug, Clone)]
+impl SubDirSlot {
+    /// Лениво индексирует каталог целиком (один `read_dir`) и ищет иконку в памяти.
+    /// Используется для каталогов точного размера, к которым идут сотни обращений.
+    fn lookup_cached(&self, name: &str) -> Option<PathBuf> {
+        let map = self.files.get_or_init(|| scan_dir(&self.dir));
+        let ext = map.get(name)?;
+        Some(self.dir.join(format!("{name}.{ext}")))
+    }
+
+    /// Быстрая точечная проверка для каталогов «не того» размера: если каталог уже
+    /// проиндексирован — берёт из карты, иначе не читает десятки тысяч чужих файлов.
+    fn lookup_probe(&self, name: &str) -> Option<PathBuf> {
+        if let Some(map) = self.files.get() {
+            let ext = map.get(name)?;
+            return Some(self.dir.join(format!("{name}.{ext}")));
+        }
+        for ext in ["svg", "png"] {
+            let p = self.dir.join(format!("{name}.{ext}"));
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+        None
+    }
+}
+
+fn scan_dir(dir: &Path) -> HashMap<String, &'static str> {
+    let mut map = HashMap::new();
+    let Ok(rd) = fs::read_dir(dir) else {
+        return map;
+    };
+    for entry in rd.flatten() {
+        let name = entry.file_name();
+        let Some(s) = name.to_str() else { continue };
+        let (stem, ext) = if let Some(stem) = s.strip_suffix(".svg") {
+            (stem, "svg")
+        } else if let Some(stem) = s.strip_suffix(".png") {
+            (stem, "png")
+        } else {
+            continue;
+        };
+        // Предпочитаем svg поверх png, если в одном каталоге есть оба файла.
+        match map.get_mut(stem) {
+            Some(existing) => {
+                if ext == "svg" {
+                    *existing = "svg";
+                }
+            }
+            None => {
+                map.insert(stem.to_string(), ext);
+            }
+        }
+    }
+    map
+}
+
+#[derive(Debug)]
 struct Theme {
-    /// Каталоги темы во всех базовых путях (`~/.local/share/icons/X`, `/usr/share/icons/X`).
-    roots: Vec<PathBuf>,
-    dirs: Vec<SubDir>,
+    slots: Vec<SubDirSlot>,
 }
 
 #[derive(Debug, Default)]
@@ -48,6 +104,14 @@ pub fn icons() -> Arc<Icons> {
 /// Меняет тему (из `files.kdl`). `None` — тема GTK пользователя. Возвращает `true`, если сменилась.
 pub fn set_theme(name: Option<&str>) -> bool {
     let name = name.map(str::to_string).unwrap_or_else(user_theme_name);
+    if CURRENT
+        .read()
+        .unwrap()
+        .as_ref()
+        .is_some_and(|i| i.name == name)
+    {
+        return false;
+    }
     let mut w = CURRENT.write().unwrap();
     if w.as_ref().is_some_and(|i| i.name == name) {
         return false;
@@ -124,6 +188,7 @@ impl Icons {
         let fallback = bases
             .iter()
             .filter_map(|b| b.parent().map(|p| p.join("pixmaps")))
+            .filter(|p| p.is_dir())
             .collect();
         Icons {
             name: theme.to_string(),
@@ -211,62 +276,77 @@ fn load_theme(name: &str, bases: &[PathBuf]) -> Option<(Theme, Vec<String>)> {
                 .insert(k.to_string(), v.to_string());
         }
     }
-    let dirs = listed
-        .into_iter()
-        .filter(|d| !d.is_empty())
-        .filter_map(|d| {
-            let s = sections.get(&d)?;
-            if s.get("Scale").is_some_and(|v| v != "1") {
-                return None;
+    let mut slots = Vec::new();
+    for d in listed.into_iter().filter(|d| !d.is_empty()) {
+        let Some(s) = sections.get(&d) else {
+            continue;
+        };
+        if s.get("Scale").is_some_and(|v| v != "1") {
+            continue;
+        }
+        let Some(size) = s.get("Size").and_then(|v| v.parse::<u32>().ok()) else {
+            continue;
+        };
+        let kind = s.get("Type").map(String::as_str).unwrap_or("Threshold");
+        let num = |k: &str, default: u32| s.get(k).and_then(|v| v.parse().ok()).unwrap_or(default);
+        let (min, max) = match kind {
+            "Fixed" => (size, size),
+            "Scalable" => (num("MinSize", size), num("MaxSize", size)),
+            _ => {
+                let t = num("Threshold", 2);
+                (size.saturating_sub(t), size + t)
             }
-            let size: u32 = s.get("Size")?.parse().ok()?;
-            let kind = s.get("Type").map(String::as_str).unwrap_or("Threshold");
-            let num = |k: &str, d: u32| s.get(k).and_then(|v| v.parse().ok()).unwrap_or(d);
-            let (min, max) = match kind {
-                "Fixed" => (size, size),
-                "Scalable" => (num("MinSize", size), num("MaxSize", size)),
-                _ => {
-                    let t = num("Threshold", 2);
-                    (size.saturating_sub(t), size + t)
-                }
-            };
-            Some(SubDir {
-                scalable: kind == "Scalable",
-                path: d,
-                min,
-                max,
-            })
-        })
-        .collect();
-    Some((Theme { roots, dirs }, inherits))
-}
-
-fn find_in_theme(theme: &Theme, name: &str, size: u32) -> Option<PathBuf> {
-    let mut best: Option<(u32, PathBuf)> = None;
-    for d in &theme.dirs {
-        for root in &theme.roots {
-            for ext in ["svg", "png"] {
-                let p = root.join(&d.path).join(format!("{name}.{ext}"));
-                if !p.is_file() {
-                    continue;
-                }
-                if (d.min..=d.max).contains(&size) {
-                    return Some(p);
-                }
-                let dist = if size < d.min {
-                    d.min - size
-                } else {
-                    size.saturating_sub(d.max)
-                };
-                // Вектор масштабируется без потерь: при равном расстоянии он лучше.
-                let dist = if d.scalable { dist / 2 } else { dist };
-                if best.as_ref().is_none_or(|(b, _)| dist < *b) {
-                    best = Some((dist, p));
-                }
+        };
+        let scalable = kind == "Scalable";
+        for root in &roots {
+            let dir = root.join(&d);
+            if dir.is_dir() {
+                slots.push(SubDirSlot {
+                    dir,
+                    min,
+                    max,
+                    scalable,
+                    files: OnceLock::new(),
+                });
             }
         }
     }
-    best.map(|(_, p)| p)
+    Some((Theme { slots }, inherits))
+}
+
+fn find_in_theme(theme: &Theme, name: &str, size: u32) -> Option<PathBuf> {
+    // Первый проход: только каталоги, в диапазон которых попадает запрошенный размер.
+    for slot in &theme.slots {
+        if (slot.min..=slot.max).contains(&size)
+            && let Some(p) = slot.lookup_cached(name)
+        {
+            return Some(p);
+        }
+    }
+    // Второй проход: оставшиеся каталоги по минимальному расстоянию до `size`.
+    let mut candidates: Vec<(u32, usize)> = theme
+        .slots
+        .iter()
+        .enumerate()
+        .filter(|(_, slot)| !(slot.min..=slot.max).contains(&size))
+        .map(|(idx, slot)| {
+            let dist = if size < slot.min {
+                slot.min - size
+            } else {
+                size.saturating_sub(slot.max)
+            };
+            // Вектор масштабируется без потерь: при равном расстоянии он лучше.
+            let dist = if slot.scalable { dist / 2 } else { dist };
+            (dist, idx)
+        })
+        .collect();
+    candidates.sort_by_key(|&(dist, _)| dist);
+    for (_, idx) in candidates {
+        if let Some(p) = theme.slots[idx].lookup_probe(name) {
+            return Some(p);
+        }
+    }
+    None
 }
 
 /// Путь к символьной (одноцветной) иконке для кнопок: `go-previous` → `.../go-previous-symbolic.svg`.
@@ -319,6 +399,59 @@ mod tests {
                 .ends_with("Parent/48x48/mimetypes/image-png.svg")
         );
         assert_eq!(icons.lookup(&["nope"], 16), None);
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn prefers_exact_size_and_svg_over_png() {
+        let base = std::env::temp_dir().join(format!("conchy-icons-exact-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let root = base.join("Theme");
+        fs::create_dir_all(&root).unwrap();
+        // 48x48 стоит раньше 16x16 в Directories, но для size=16 должен победить 16x16.
+        fs::write(
+            root.join("index.theme"),
+            "[Icon Theme]\nDirectories=48x48/apps,16x16/apps,32x32/apps\n\
+             [48x48/apps]\nSize=48\nType=Fixed\n\
+             [16x16/apps]\nSize=16\nType=Fixed\n\
+             [32x32/apps]\nSize=32\nType=Fixed\n",
+        )
+        .unwrap();
+        for f in [
+            "48x48/apps/app.png",
+            "16x16/apps/app.png",
+            "16x16/apps/both.png",
+            "16x16/apps/both.svg",
+            "32x32/apps/only32.png",
+            "48x48/apps/only32.png",
+        ] {
+            let p = root.join(f);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, "data").unwrap();
+        }
+
+        let icons = Icons::load("Theme", std::slice::from_ref(&base));
+        // Точное совпадение размера побеждает более ранний несовпадающий каталог.
+        assert!(
+            icons
+                .lookup(&["app"], 16)
+                .unwrap()
+                .ends_with("16x16/apps/app.png")
+        );
+        // В одном каталоге svg предпочтительнее png.
+        assert!(
+            icons
+                .lookup(&["both"], 16)
+                .unwrap()
+                .ends_with("16x16/apps/both.svg")
+        );
+        // Без точного совпадения выбирается ближайший размер (32 ближе к 16, чем 48).
+        assert!(
+            icons
+                .lookup(&["only32"], 16)
+                .unwrap()
+                .ends_with("32x32/apps/only32.png")
+        );
         fs::remove_dir_all(&base).unwrap();
     }
 }

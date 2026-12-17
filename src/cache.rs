@@ -15,7 +15,10 @@ use std::fs;
 use std::io::{self, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
+
+static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 use crate::model::Tree;
 use crate::scan::RawNode;
@@ -77,15 +80,20 @@ impl DiskCache {
         let data = encode(tree, scanned_at, took_ms, errors);
         let root = PathBuf::from(&*tree.node(Tree::ROOT).name);
         let path = self.file_for(&root);
-        let tmp = path.with_extension(format!("tmp{}", std::process::id()));
-        {
+        let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp = path.with_extension(format!("tmp-{}-{seq}", std::process::id()));
+        let write_res = (|| {
             let mut f = fs::OpenOptions::new()
                 .write(true)
                 .create(true)
                 .truncate(true)
                 .mode(0o600)
                 .open(&tmp)?;
-            f.write_all(&data)?;
+            f.write_all(&data)
+        })();
+        if let Err(e) = write_res {
+            let _ = fs::remove_file(&tmp);
+            return Err(e);
         }
         fs::rename(&tmp, &path)?;
         self.drop_nested(&root, &path);

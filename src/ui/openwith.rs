@@ -85,7 +85,11 @@ impl FilesWindow {
         let Some(idx) = self.apps.clone() else {
             // Список программ ещё читается — пусть решит xdg-open.
             for f in files {
-                let _ = std::process::Command::new("xdg-open").arg(f).spawn();
+                if let Ok(mut child) = std::process::Command::new("xdg-open").arg(f).spawn() {
+                    std::thread::spawn(move || {
+                        let _ = child.wait();
+                    });
+                }
             }
             return;
         };
@@ -171,7 +175,7 @@ impl FilesWindow {
             "down" if n > 0 => ow.selected = (ow.selected + 1).min(n - 1),
             "up" => ow.selected = ow.selected.saturating_sub(1),
             _ => {
-                if ow.filter.key(&ev.keystroke) {
+                if ow.filter.handle_key(&ev.keystroke, false, cx) {
                     ow.selected = 0;
                 }
             }

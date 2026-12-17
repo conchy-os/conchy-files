@@ -5,7 +5,8 @@
 //! этого ресурс — обычная папка: копирование, корзина, анализ места работают как везде.
 
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -134,14 +135,16 @@ impl Remote {
     }
 
     pub fn mount_point(&self) -> PathBuf {
-        let mut name = format!("{}-{}", self.scheme_name(), self.label().replace('/', "_"));
+        let mut name = format!("{}-{}", self.scheme_name(), self.label());
         if let Some(p) = self.port {
             name.push_str(&format!("-{p}"));
         }
-        base_dir().join(name)
+        let safe = sanitize_segment(&name);
+        base_dir().join(safe)
     }
 
     /// Папка внутри точки монтирования, соответствующая адресу.
+    /// Сегменты `..` не могут вывести путь за пределы [`Self::mount_point`].
     pub fn local_path(&self) -> PathBuf {
         let mp = self.mount_point();
         let rel = match self.share() {
@@ -153,12 +156,38 @@ impl Remote {
                 .to_string(),
             None => self.path.clone(),
         };
-        let rel = rel.trim_start_matches('/');
-        if rel.is_empty() { mp } else { mp.join(rel) }
+        let mut out = mp.clone();
+        for comp in Path::new(rel.trim_start_matches('/')).components() {
+            match comp {
+                Component::Normal(seg) => out.push(seg),
+                Component::ParentDir => {
+                    if out != mp {
+                        out.pop();
+                    }
+                }
+                Component::CurDir | Component::RootDir | Component::Prefix(_) => {}
+            }
+        }
+        out
     }
 
-    /// Команда монтирования. `obscured` — пароль, уже обработанный `rclone obscure`.
-    pub fn mount_command(&self, with_password: bool, obscured: Option<&str>) -> Vec<String> {
+    /// Переменные окружения для команды монтирования (пароль rclone передаётся через env,
+    /// а не аргументом командной строки, чтобы он не светился в `/proc/<pid>/cmdline`).
+    pub fn mount_env(&self, obscured: Option<&str>) -> Vec<(&'static str, String)> {
+        let Some(pass) = obscured else {
+            return Vec::new();
+        };
+        let var = match self.scheme {
+            Scheme::Sftp => return Vec::new(),
+            Scheme::Smb => "RCLONE_SMB_PASS",
+            Scheme::Ftp => "RCLONE_FTP_PASS",
+            Scheme::Webdav { .. } => "RCLONE_WEBDAV_PASS",
+        };
+        vec![(var, pass.to_string())]
+    }
+
+    /// Команда монтирования. Пароль для rclone передаётся через [`Self::mount_env`].
+    pub fn mount_command(&self, with_password: bool, _obscured: Option<&str>) -> Vec<String> {
         let mp = self.mount_point().display().to_string();
         match self.scheme {
             Scheme::Sftp => {
@@ -181,7 +210,7 @@ impl Remote {
                 if let Some(p) = self.port {
                     opts.push_str(&format!(",port={p}"));
                 }
-                vec!["sshfs".into(), target, mp, "-o".into(), opts]
+                vec!["sshfs".into(), "-o".into(), opts, "--".into(), target, mp]
             }
             _ => {
                 let (backend, remote_path) = match self.scheme {
@@ -211,9 +240,6 @@ impl Remote {
                 if let Some(u) = &self.user {
                     v.push(format!("--{backend}-user={u}"));
                 }
-                if let Some(p) = obscured {
-                    v.push(format!("--{backend}-pass={p}"));
-                }
                 v.extend(["--daemon".into(), "--vfs-cache-mode=writes".into()]);
                 v
             }
@@ -240,8 +266,10 @@ impl Remote {
             _ => None,
         };
         let argv = self.mount_command(password.is_some(), obscured.as_deref());
+        let env = self.mount_env(obscured.as_deref());
         let mut child = Command::new(&argv[0])
             .args(&argv[1..])
+            .envs(env)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
@@ -295,14 +323,56 @@ pub fn unmount(mount_point: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn sanitize_segment(s: &str) -> String {
+    let mut out = s.replace(['/', '\0'], "_");
+    while out.contains("..") {
+        out = out.replace("..", "_");
+    }
+    if out.is_empty() || out == "." {
+        out.push('_');
+    }
+    out
+}
+
+fn ensure_private_dir(dir: &Path, euid: u32) -> bool {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.mode(0o700);
+    let _ = builder.create(dir);
+    let Ok(meta) = std::fs::symlink_metadata(dir) else {
+        return false;
+    };
+    if !meta.file_type().is_dir() || meta.uid() != euid {
+        return false;
+    }
+    let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+    true
+}
+
 /// Каталог, куда монтируются сетевые ресурсы.
 pub fn base_dir() -> PathBuf {
-    std::env::var_os("XDG_RUNTIME_DIR")
+    if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR")
+        && !dir.is_empty()
+    {
+        return PathBuf::from(dir).join("conchy-files/remote");
+    }
+    let euid = unsafe { libc::geteuid() };
+    let primary = std::env::temp_dir().join(format!("conchy-files-{euid}"));
+    if ensure_private_dir(&primary, euid) {
+        return primary.join("conchy-files/remote");
+    }
+    let fallback = std::env::temp_dir().join(format!("conchy-files-{euid}-{}", std::process::id()));
+    if ensure_private_dir(&fallback, euid) {
+        return fallback.join("conchy-files/remote");
+    }
+    let cache_home = std::env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            std::env::temp_dir().join(format!("conchy-files-{}", unsafe { libc::getuid() }))
-        })
-        .join("conchy-files/remote")
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| crate::places::home().join(".cache"));
+    let parent = cache_home.join("conchy-files");
+    let _ = std::fs::create_dir_all(&parent);
+    let mounts = parent.join("mounts");
+    let _ = ensure_private_dir(&mounts, euid);
+    mounts
 }
 
 /// Подключённые сейчас сетевые ресурсы: точки монтирования внутри [`base_dir`].
@@ -339,7 +409,7 @@ fn obscure(password: &str) -> Result<String, MountError> {
         .args(["obscure", "-"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| MountError::Failed(e.to_string()))?;
     if let Some(mut stdin) = child.stdin.take() {
@@ -348,6 +418,14 @@ fn obscure(password: &str) -> Result<String, MountError> {
     let out = child
         .wait_with_output()
         .map_err(|e| MountError::Failed(e.to_string()))?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(MountError::Failed(if err.is_empty() {
+            "rclone obscure завершился с ошибкой".into()
+        } else {
+            format!("rclone obscure: {err}")
+        }));
+    }
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
@@ -403,22 +481,66 @@ mod tests {
     fn builds_mount_commands() {
         let r = Remote::parse("sftp://ivan@server:2222/x").unwrap();
         let cmd = r.mount_command(false, None);
-        assert_eq!(cmd[0..2], ["sshfs", "ivan@server:/"]);
-        assert!(cmd[4].contains("BatchMode=yes") && cmd[4].contains("port=2222"));
-        assert!(r.mount_command(true, None)[4].contains("password_stdin"));
+        assert_eq!(cmd[0], "sshfs");
+        assert_eq!(cmd[1], "-o");
+        assert!(cmd[2].contains("BatchMode=yes") && cmd[2].contains("port=2222"));
+        assert_eq!(cmd[3], "--", "разделитель -- защищает от инъекции опций");
+        assert_eq!(cmd[4], "ivan@server:/");
+        assert!(r.mount_command(true, None)[2].contains("password_stdin"));
 
-        let s = Remote::parse("smb://user@nas/share/dir")
-            .unwrap()
-            .mount_command(true, Some("OBSC"));
+        let smb = Remote::parse("smb://user@nas/share/dir").unwrap();
+        let s = smb.mount_command(true, Some("OBSC"));
         assert_eq!(s[0..3], ["rclone", "mount", ":smb:share"]);
+        assert!(s.contains(&"--smb-host=nas".into()) && s.contains(&"--smb-user=user".into()));
         assert!(
-            s.contains(&"--smb-host=nas".into())
-                && s.contains(&"--smb-user=user".into())
-                && s.contains(&"--smb-pass=OBSC".into())
+            !s.iter().any(|a| a.contains("-pass")),
+            "пароль не должен попадать в аргументы процесса"
         );
-        let w = Remote::parse("davs://cloud:8443/")
-            .unwrap()
-            .mount_command(false, None);
+        assert_eq!(
+            smb.mount_env(Some("OBSC")),
+            vec![("RCLONE_SMB_PASS", "OBSC".into())]
+        );
+
+        let ftp = Remote::parse("ftp://user@host/").unwrap();
+        assert!(
+            !ftp.mount_command(true, Some("F"))
+                .iter()
+                .any(|a| a.contains("-pass"))
+        );
+        assert_eq!(
+            ftp.mount_env(Some("F")),
+            vec![("RCLONE_FTP_PASS", "F".into())]
+        );
+
+        let dav = Remote::parse("davs://cloud:8443/").unwrap();
+        let w = dav.mount_command(true, Some("W"));
         assert!(w.contains(&"--webdav-url=https://cloud:8443".into()));
+        assert!(!w.iter().any(|a| a.contains("-pass")));
+        assert_eq!(
+            dav.mount_env(Some("W")),
+            vec![("RCLONE_WEBDAV_PASS", "W".into())]
+        );
+    }
+
+    #[test]
+    fn sanitizes_traversal_in_mount_and_local_paths() {
+        let base = base_dir();
+        let evil = Remote::parse("sftp://user@..%2F..%2Fetc/../../../etc/passwd").unwrap();
+        let mp = evil.mount_point();
+        assert_eq!(mp.parent(), Some(base.as_path()));
+        assert!(!mp.to_string_lossy().contains(".."));
+
+        let lp = evil.local_path();
+        assert!(
+            lp.starts_with(&mp),
+            "local_path не должен выходить из mount_point: {lp:?}"
+        );
+        assert!(!lp.components().any(|c| c == Component::ParentDir));
+
+        let smb_evil = Remote::parse("smb://nas/share/a/../../../secret").unwrap();
+        let smb_mp = smb_evil.mount_point();
+        let smb_lp = smb_evil.local_path();
+        assert!(smb_lp.starts_with(&smb_mp));
+        assert_eq!(smb_lp, smb_mp.join("secret"));
     }
 }

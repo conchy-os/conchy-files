@@ -1,6 +1,7 @@
 //! «Устройства» в боковой панели: подключение, отключение и безопасное извлечение
 //! через UDisks2, уведомления о результате.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -16,20 +17,34 @@ use gpui::{
 
 use super::actions::Cmd;
 use super::dialogs::{Dialog, Menu, MenuItem};
+use super::field::TextField;
 use super::view::{icon, side_row, symbolic, tooltip, usage_bar};
 use super::{BORDER, DIM, FilesWindow, TEXT};
 
 impl FilesWindow {
-    /// Перечитывает список разделов из UDisks2 и таблицу монтирования (в фоне).
+    /// Перечитывает список разделов из UDisks2, их `statvfs` и таблицу монтирования (в фоне).
     pub(super) fn refresh_devices(&mut self, cx: &mut Context<Self>) {
-        let job = cx
-            .background_executor()
-            .spawn(async { (devices::volumes(), places::mounts()) });
+        let job = cx.background_executor().spawn(async {
+            let vols = devices::volumes();
+            let spaces: HashMap<String, Option<(u64, u64)>> = vols
+                .as_ref()
+                .map(|list| {
+                    list.iter()
+                        .map(|v| {
+                            let sp = v.mount_point.as_ref().and_then(|mp| places::statvfs(mp));
+                            (v.object.clone(), sp)
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            (vols, spaces, places::mounts())
+        });
         cx.spawn(async move |this, cx| {
-            let (vols, mounts) = job.await;
+            let (vols, spaces, mounts) = job.await;
             let _ = this.update(cx, |this, cx| {
                 this.udisks = vols.is_ok();
                 this.volumes = vols.unwrap_or_default();
+                this.volume_spaces = spaces;
                 this.mounts = mounts;
                 cx.notify();
             });
@@ -39,11 +54,9 @@ impl FilesWindow {
 
     /// Подписка на сигналы UDisks2: флешку вставили, вынули, смонтировали.
     /// Пачка сигналов (их бывает десяток на одно событие) даёт одно обновление.
+    /// При закрытии окна ресивер удаляется и подписка автоматически снимается.
     pub(super) fn watch_devices(&mut self, cx: &mut Context<Self>) {
-        let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
-        devices::watch(move || {
-            let _ = tx.unbounded_send(());
-        });
+        let mut rx = devices::subscribe();
         cx.spawn(async move |this, cx| {
             while rx.next().await.is_some() {
                 Timer::after(Duration::from_millis(250)).await;
@@ -69,15 +82,111 @@ impl FilesWindow {
             return;
         };
         match cmd {
+            Cmd::OpenDevice(_) if v.encrypted && v.locked => {
+                self.dialog = Some(Dialog::LuksUnlock {
+                    object_path: v.object.clone(),
+                    label: v.name(),
+                    field: TextField::new("", 0..0),
+                    error: None,
+                });
+                cx.notify();
+            }
             Cmd::OpenDevice(_) => match &v.mount_point {
                 Some(mp) => self.navigate(Target::Dir(mp.clone()), cx),
                 None => self.mount_volume(v, true, cx),
             },
+            Cmd::Mount(_) if v.encrypted && v.locked => {
+                self.dialog = Some(Dialog::LuksUnlock {
+                    object_path: v.object.clone(),
+                    label: v.name(),
+                    field: TextField::new("", 0..0),
+                    error: None,
+                });
+                cx.notify();
+            }
             Cmd::Mount(_) => self.mount_volume(v, false, cx),
             Cmd::Unmount(_) => self.unmount_volume(v, false, cx),
             Cmd::Eject(_) => self.unmount_volume(v, true, cx),
             _ => {}
         }
+    }
+
+    /// Разблокирует зашифрованный том LUKS в фоне, автоматически монтирует расшифрованное
+    /// устройство и открывает точку монтирования.
+    pub(super) fn unlock_luks(
+        &mut self,
+        object_path: String,
+        label: String,
+        passphrase: String,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.device_busy.insert(object_path.clone()) {
+            return;
+        }
+        self.notice(format!("Разблокировка «{label}»…"), cx);
+        let obj = object_path.clone();
+        let lbl = label.clone();
+        let job = cx.background_executor().spawn(async move {
+            let cleartext = devices::unlock(&obj, &passphrase).map_err(|e| (true, e))?;
+            let ct_vol = Volume {
+                object: cleartext.clone(),
+                device: String::new(),
+                label: lbl,
+                fs_type: String::new(),
+                size: 0,
+                mount_point: None,
+                drive: None,
+                removable: false,
+                ejectable: false,
+                can_power_off: false,
+                model: String::new(),
+                system: false,
+                is_loop: false,
+                encrypted: true,
+                locked: false,
+                cleartext_device: None,
+                crypto_backing: Some(obj),
+            };
+            // После разблокировки udev/UDisks2 может ещё пару сотен миллисекунд распознавать ФС.
+            let mp = match devices::mount(&ct_vol) {
+                Ok(mp) => Ok(mp),
+                Err(_) => {
+                    std::thread::sleep(Duration::from_millis(300));
+                    devices::mount(&ct_vol)
+                }
+            }
+            .map_err(|e| (false, e))?;
+            Ok::<PathBuf, (bool, String)>(mp)
+        });
+        cx.spawn(async move |this, cx| {
+            let res = job.await;
+            let _ = this.update(cx, |this, cx| {
+                this.device_busy.remove(&object_path);
+                match res {
+                    Ok(mp) => {
+                        this.navigate(Target::Dir(mp), cx);
+                    }
+                    Err((true, e)) => {
+                        this.dialog = Some(Dialog::LuksUnlock {
+                            object_path: object_path.clone(),
+                            label: label.clone(),
+                            field: TextField::new("", 0..0),
+                            error: Some(e),
+                        });
+                    }
+                    Err((false, e)) => {
+                        this.dialog = Some(Dialog::Errors {
+                            title: format!("Том «{label}» разблокирован, но не удалось подключить"),
+                            errors: vec![(PathBuf::from(&object_path), e)],
+                        });
+                    }
+                }
+                this.refresh_devices(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
     }
 
     fn mount_volume(&mut self, v: Volume, open: bool, cx: &mut Context<Self>) {
@@ -174,18 +283,37 @@ impl FilesWindow {
             return;
         };
         let mounted = v.mount_point.is_some();
-        let items = vec![
-            Some(MenuItem::new("Открыть", "", Cmd::OpenDevice(ix), true)),
-            None,
-            Some(MenuItem::new("Подключить", "", Cmd::Mount(ix), !mounted)),
-            Some(MenuItem::new("Отключить", "", Cmd::Unmount(ix), mounted)),
-            Some(MenuItem::new(
-                "Безопасно извлечь",
-                "",
-                Cmd::Eject(ix),
-                v.can_eject(),
-            )),
-        ];
+        let locked = v.encrypted && v.locked;
+        let items = if locked {
+            vec![
+                Some(MenuItem::new(
+                    "Разблокировать…",
+                    "",
+                    Cmd::OpenDevice(ix),
+                    true,
+                )),
+                None,
+                Some(MenuItem::new(
+                    "Безопасно извлечь",
+                    "",
+                    Cmd::Eject(ix),
+                    v.can_eject(),
+                )),
+            ]
+        } else {
+            vec![
+                Some(MenuItem::new("Открыть", "", Cmd::OpenDevice(ix), true)),
+                None,
+                Some(MenuItem::new("Подключить", "", Cmd::Mount(ix), !mounted)),
+                Some(MenuItem::new("Отключить", "", Cmd::Unmount(ix), mounted)),
+                Some(MenuItem::new(
+                    "Безопасно извлечь",
+                    "",
+                    Cmd::Eject(ix),
+                    v.can_eject(),
+                )),
+            ]
+        };
         self.menu = Some(Menu { pos, items });
         cx.notify();
     }
@@ -252,7 +380,8 @@ impl FilesWindow {
 
         for (i, v) in self.volumes.iter().enumerate() {
             let busy = self.device_busy.contains(&v.object);
-            let space = v.mount_point.as_ref().and_then(|mp| places::statvfs(mp));
+            let locked = v.encrypted && v.locked;
+            let space = self.volume_spaces.get(&v.object).copied().flatten();
             let used = space.map(|(t, f)| {
                 if t == 0 {
                     0.0
@@ -264,22 +393,30 @@ impl FilesWindow {
             if !v.model.is_empty() {
                 tip.push_str(&format!(" · {}", v.model));
             }
-            match (&v.mount_point, space) {
-                (Some(mp), Some((t, f))) => tip.push_str(&format!(
-                    "\n{} · свободно {} из {}",
-                    mp.display(),
-                    human_size(f),
-                    human_size(t)
-                )),
-                (None, _) => tip.push_str("\nНе подключено: щёлкните, чтобы подключить"),
-                _ => {}
+            if locked {
+                tip.push_str("\nЗашифрован (LUKS): щёлкните, чтобы разблокировать");
+            } else {
+                match (&v.mount_point, space) {
+                    (Some(mp), Some((t, f))) => tip.push_str(&format!(
+                        "\n{} · свободно {} из {}",
+                        mp.display(),
+                        human_size(f),
+                        human_size(t)
+                    )),
+                    (None, _) => tip.push_str("\nНе подключено: щёлкните, чтобы подключить"),
+                    _ => {}
+                }
             }
             let status = if busy {
-                Some(if v.mount_point.is_some() {
+                Some(if locked {
+                    "Разблокировка…"
+                } else if v.mount_point.is_some() {
                     "Отключение…"
                 } else {
                     "Подключение…"
                 })
+            } else if locked {
+                Some("Зашифрован")
             } else {
                 None
             };
@@ -288,6 +425,16 @@ impl FilesWindow {
             let row = match &v.mount_point {
                 Some(mp) => super::dnd::drop_target(row, Target::Dir(mp.clone()), cx),
                 None => row,
+            };
+            let vol_icon = if locked {
+                symbolic("changes-prevent", "🔒", rgb(DIM))
+            } else {
+                icon(
+                    icons::icons()
+                        .lookup(&[v.icon(), "drive-harddisk"], 16)
+                        .as_ref(),
+                    16.,
+                )
             };
             let mut row = row
                 .h(px(36.))
@@ -302,12 +449,7 @@ impl FilesWindow {
                         this.open_device_menu(i, ev.position, cx);
                     }),
                 )
-                .child(icon(
-                    icons::icons()
-                        .lookup(&[v.icon(), "drive-harddisk"], 16)
-                        .as_ref(),
-                    16.,
-                ))
+                .child(vol_icon)
                 .child(name_and_bar(
                     v.name(),
                     if v.mount_point.is_some() { used } else { None },

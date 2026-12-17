@@ -2,7 +2,11 @@
 //! «Устройства» (смонтированные разделы со свободным местом).
 
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static BOOKMARK_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
@@ -60,12 +64,211 @@ fn parse_user_dirs(s: &str, home: &Path) -> Vec<(String, PathBuf)> {
         .collect()
 }
 
+/// Путь к файлу закладок GTK (`~/.config/gtk-3.0/bookmarks`).
+pub fn bookmarks_path() -> PathBuf {
+    config_dir().join("gtk-3.0/bookmarks")
+}
+
 /// Закладки GTK (`~/.config/gtk-3.0/bookmarks`) — те же, что у Thunar и Nautilus.
 pub fn bookmarks() -> Vec<Place> {
-    let Ok(s) = fs::read_to_string(config_dir().join("gtk-3.0/bookmarks")) else {
+    let Ok(s) = fs::read_to_string(bookmarks_path()) else {
         return Vec::new();
     };
     parse_bookmarks(&s)
+}
+
+/// Проверяет, есть ли `path` в закладках GTK.
+pub fn is_bookmarked(path: &Path) -> bool {
+    is_bookmarked_in(&bookmarks_path(), path)
+}
+
+/// Добавляет папку в закладки GTK (без дубликатов, атомарная запись).
+pub fn add_bookmark(path: &Path, label: Option<&str>) -> io::Result<()> {
+    add_bookmark_in(&bookmarks_path(), path, label)
+}
+
+/// Удаляет папку из закладок GTK.
+pub fn remove_bookmark(path: &Path) -> io::Result<()> {
+    remove_bookmark_in(&bookmarks_path(), path)
+}
+
+/// Меняет подпись закладки (пустая строка сбрасывает на имя папки).
+pub fn rename_bookmark(path: &Path, new_label: &str) -> io::Result<()> {
+    rename_bookmark_in(&bookmarks_path(), path, new_label)
+}
+
+/// Сдвигает закладку вверх (`delta < 0`) или вниз (`delta > 0`).
+pub fn move_bookmark(path: &Path, delta: isize) -> io::Result<()> {
+    move_bookmark_in(&bookmarks_path(), path, delta)
+}
+
+fn normalize_bookmark_path(path: &Path) -> PathBuf {
+    let s = path.as_os_str();
+    if s == "/" {
+        return PathBuf::from("/");
+    }
+    let trimmed = path.to_string_lossy();
+    let trimmed = trimmed.trim_end_matches('/');
+    if trimmed.is_empty() {
+        PathBuf::from("/")
+    } else {
+        PathBuf::from(trimmed)
+    }
+}
+
+fn encode_bookmark_uri(path: &Path) -> String {
+    use std::os::unix::ffi::OsStrExt;
+    let mut s = String::from("file://");
+    for &b in path.as_os_str().as_bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~!$&'()*+,;=:@/".contains(&b) {
+            s.push(b as char);
+        } else {
+            s.push_str(&format!("%{b:02X}"));
+        }
+    }
+    s
+}
+
+fn sanitize_label(label: &str) -> Option<String> {
+    let clean: String = label.chars().filter(|&c| c != '\r' && c != '\n').collect();
+    let t = clean.trim();
+    (!t.is_empty()).then(|| t.to_string())
+}
+
+#[derive(Debug, Clone)]
+struct BookmarkEntry {
+    raw: String,
+    local_path: Option<PathBuf>,
+}
+
+impl BookmarkEntry {
+    fn from_local(path: &Path, label: Option<&str>) -> Self {
+        let norm = normalize_bookmark_path(path);
+        let uri = encode_bookmark_uri(&norm);
+        let raw = match label.and_then(sanitize_label) {
+            Some(l) => format!("{uri} {l}"),
+            None => uri,
+        };
+        BookmarkEntry {
+            raw,
+            local_path: Some(norm),
+        }
+    }
+}
+
+fn read_bookmark_entries(file: &Path) -> Vec<BookmarkEntry> {
+    let Ok(text) = fs::read_to_string(file) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let uri = trimmed.split_once(' ').map_or(trimmed, |(u, _)| u);
+        let local_path = uri.strip_prefix("file://").map(|rest| {
+            let bytes = crate::percent_decode(rest);
+            let decoded = String::from_utf8_lossy(&bytes);
+            normalize_bookmark_path(Path::new(decoded.as_ref()))
+        });
+        out.push(BookmarkEntry {
+            raw: trimmed.to_string(),
+            local_path,
+        });
+    }
+    out
+}
+
+fn write_bookmark_entries(file: &Path, entries: &[BookmarkEntry]) -> io::Result<()> {
+    if let Some(parent) = file.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let mut buf = String::new();
+    for e in entries {
+        buf.push_str(&e.raw);
+        buf.push('\n');
+    }
+    let seq = BOOKMARK_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = file.with_extension(format!("tmp-{}-{seq}", std::process::id()));
+    if let Err(e) = fs::write(&tmp, buf) {
+        let _ = fs::remove_file(&tmp);
+        return Err(e);
+    }
+    fs::rename(&tmp, file)
+}
+
+fn is_bookmarked_in(file: &Path, path: &Path) -> bool {
+    let target = normalize_bookmark_path(path);
+    read_bookmark_entries(file)
+        .iter()
+        .any(|e| e.local_path.as_deref() == Some(target.as_path()))
+}
+
+fn add_bookmark_in(file: &Path, path: &Path, label: Option<&str>) -> io::Result<()> {
+    let target = normalize_bookmark_path(path);
+    let mut entries = read_bookmark_entries(file);
+    let mut seen = false;
+    let mut deduped = Vec::with_capacity(entries.len() + 1);
+    for e in entries.drain(..) {
+        if e.local_path.as_deref() == Some(target.as_path()) {
+            if !seen {
+                seen = true;
+                if label.is_some() {
+                    deduped.push(BookmarkEntry::from_local(&target, label));
+                } else {
+                    deduped.push(e);
+                }
+            }
+        } else {
+            deduped.push(e);
+        }
+    }
+    if !seen {
+        deduped.push(BookmarkEntry::from_local(&target, label));
+    }
+    write_bookmark_entries(file, &deduped)
+}
+
+fn remove_bookmark_in(file: &Path, path: &Path) -> io::Result<()> {
+    let target = normalize_bookmark_path(path);
+    let mut entries = read_bookmark_entries(file);
+    entries.retain(|e| e.local_path.as_deref() != Some(target.as_path()));
+    write_bookmark_entries(file, &entries)
+}
+
+fn rename_bookmark_in(file: &Path, path: &Path, new_label: &str) -> io::Result<()> {
+    let target = normalize_bookmark_path(path);
+    let mut entries = read_bookmark_entries(file);
+    for e in &mut entries {
+        if e.local_path.as_deref() == Some(target.as_path()) {
+            *e = BookmarkEntry::from_local(&target, Some(new_label));
+            break;
+        }
+    }
+    write_bookmark_entries(file, &entries)
+}
+
+fn move_bookmark_in(file: &Path, path: &Path, delta: isize) -> io::Result<()> {
+    if delta == 0 {
+        return Ok(());
+    }
+    let target = normalize_bookmark_path(path);
+    let mut entries = read_bookmark_entries(file);
+    let Some(idx) = entries
+        .iter()
+        .position(|e| e.local_path.as_deref() == Some(target.as_path()))
+    else {
+        return Ok(());
+    };
+    let max_idx = entries.len().saturating_sub(1) as isize;
+    let new_idx = (idx as isize + delta).clamp(0, max_idx) as usize;
+    if new_idx != idx {
+        let item = entries.remove(idx);
+        entries.insert(new_idx, item);
+        write_bookmark_entries(file, &entries)?;
+    }
+    Ok(())
 }
 
 fn parse_bookmarks(s: &str) -> Vec<Place> {
@@ -366,5 +569,50 @@ mod tests {
             )
         );
         assert!(statvfs(Path::new("/")).is_some_and(|(t, _)| t > 0));
+    }
+
+    #[test]
+    fn bookmarks_crud_roundtrip() {
+        let d = std::env::temp_dir().join(format!("conchy-bookmarks-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        let file = d.join("gtk-3.0/bookmarks");
+
+        let p1 = Path::new("/home/u/Мои проекты");
+        let p2 = Path::new("/srv/data");
+        let p3 = Path::new("/tmp/work");
+
+        assert!(!is_bookmarked_in(&file, p1));
+        add_bookmark_in(&file, p1, None).unwrap();
+        add_bookmark_in(&file, p2, Some("Сервер")).unwrap();
+        // Повторное добавление не создаёт дубликат.
+        add_bookmark_in(&file, p1, None).unwrap();
+        add_bookmark_in(&file, p3, None).unwrap();
+
+        assert!(is_bookmarked_in(&file, p1));
+        assert!(is_bookmarked_in(&file, Path::new("/home/u/Мои проекты/")));
+        let parsed = parse_bookmarks(&fs::read_to_string(&file).unwrap());
+        assert_eq!(parsed.len(), 3);
+        assert_eq!(parsed[0].name, "Мои проекты");
+        assert_eq!(parsed[0].target, Target::Dir(p1.to_path_buf()));
+        assert_eq!(parsed[1].name, "Сервер");
+        assert_eq!(parsed[2].name, "work");
+
+        // Переименование.
+        rename_bookmark_in(&file, p2, "Хранилище").unwrap();
+        let parsed = parse_bookmarks(&fs::read_to_string(&file).unwrap());
+        assert_eq!(parsed[1].name, "Хранилище");
+
+        // Перемещение вверх.
+        move_bookmark_in(&file, p3, -2).unwrap();
+        let parsed = parse_bookmarks(&fs::read_to_string(&file).unwrap());
+        assert_eq!(parsed[0].target, Target::Dir(p3.to_path_buf()));
+
+        // Удаление.
+        remove_bookmark_in(&file, p2).unwrap();
+        assert!(!is_bookmarked_in(&file, p2));
+        let parsed = parse_bookmarks(&fs::read_to_string(&file).unwrap());
+        assert_eq!(parsed.len(), 2);
+
+        fs::remove_dir_all(&d).unwrap();
     }
 }

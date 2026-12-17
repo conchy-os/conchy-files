@@ -100,6 +100,19 @@ struct MapCache {
 type SummaryKey = (usize, u64, NodeId);
 type SummaryCache = RefCell<Option<(SummaryKey, Rc<Summary>)>>;
 
+/// Кэш метаданных выделенного файла для нижней панели (читается в фоне, не на каждом кадре).
+struct FileMeta {
+    size: u64,
+    blocks: u64,
+    mtime_str: String,
+    atime_str: Option<String>,
+    mode: u32,
+    uid: u32,
+    owner_str: String,
+    link_target: Option<String>,
+    has_lmeta: bool,
+}
+
 #[derive(Default)]
 pub(super) struct PanelState {
     pub done: Vec<Analysis>,
@@ -116,6 +129,9 @@ pub(super) struct PanelState {
     pub drag: Option<(f32, f32)>,
     preview: Option<(PathBuf, Option<String>)>,
     _preview_task: Option<Task<()>>,
+    /// Кэш метаданных файла для панели свойств: `(путь, None = загружается)`.
+    file_meta: Option<(PathBuf, Option<FileMeta>)>,
+    _meta_task: Option<Task<()>>,
     /// Дисковый кеш (`None` — выключен в `files.kdl`).
     pub cache: Option<Arc<DiskCache>>,
     /// Идёт чтение из кеша для этой папки.
@@ -156,7 +172,7 @@ impl FilesWindow {
 
     /// Дерево, в котором есть папка `p`, и её узел.
     fn analysis_for(&self, p: &Path) -> Option<(&Analysis, NodeId)> {
-        let dev = dev_of(p)?;
+        let dev = self.location_dev?;
         self.panel.done.iter().find_map(|a| {
             if a.dev != dev || !p.starts_with(analysis::root_path(&a.tree)) {
                 return None;
@@ -186,8 +202,14 @@ impl FilesWindow {
             return;
         }
         match self.panel_target() {
-            PanelTarget::File(ix) => self.ensure_preview(ix, cx),
+            PanelTarget::File(ix) => {
+                self.ensure_preview(ix, cx);
+                self.ensure_file_meta(ix, cx);
+            }
             PanelTarget::Dir(_) => {
+                if self.loading && self.location_dev.is_none() {
+                    return;
+                }
                 // Работаем с текущей папкой: её дерево покрывает и выделенные подпапки.
                 let Some(cwd) = self.current_dir().map(Path::to_path_buf) else {
                     return;
@@ -457,9 +479,12 @@ impl FilesWindow {
                 changed = true;
             }
         }
-        if changed && self.sort.key == dir::SortKey::Size {
-            dir::sort(&mut self.rows, self.sort);
-            self.rebuild_visible();
+        if changed {
+            self.recompute_total_bytes();
+            if self.sort.key == dir::SortKey::Size {
+                dir::sort(&mut self.rows, self.sort);
+                self.rebuild_visible();
+            }
         }
     }
 
@@ -621,6 +646,39 @@ impl FilesWindow {
         }));
     }
 
+    fn ensure_file_meta(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let e = &self.rows[ix].entry;
+        if self
+            .panel
+            .file_meta
+            .as_ref()
+            .is_some_and(|(p, _)| *p == e.path)
+        {
+            return;
+        }
+        let path = e.path.clone();
+        let is_symlink = e.is_symlink;
+        self.panel.file_meta = Some((path.clone(), None));
+        let job = cx.background_executor().spawn({
+            let path = path.clone();
+            async move { load_file_meta(&path, is_symlink) }
+        });
+        self.panel._meta_task = Some(cx.spawn(async move |this, cx| {
+            let meta = job.await;
+            let _ = this.update(cx, |this, cx| {
+                if this
+                    .panel
+                    .file_meta
+                    .as_ref()
+                    .is_some_and(|(p, _)| *p == path)
+                {
+                    this.panel.file_meta = Some((path, meta));
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
     /// Показывает элемент в списке: выделяет его, при необходимости перейдя в его папку.
     fn reveal_path(&mut self, p: PathBuf, cx: &mut Context<Self>) {
         let Some(parent) = p.parent().map(Path::to_path_buf) else {
@@ -633,8 +691,9 @@ impl FilesWindow {
                 .position(|&i| self.rows[i].entry.path == p)
             {
                 self.click_row(pos, Default::default());
+                let idx = self.scroll_index(pos);
                 self.list_scroll
-                    .scroll_to_item(pos, gpui::ScrollStrategy::Center);
+                    .scroll_to_item(idx, gpui::ScrollStrategy::Center);
             }
         } else {
             self.back.push(self.location.clone());
@@ -1120,8 +1179,12 @@ impl FilesWindow {
     fn render_file_panel(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
         let row = &self.rows[ix];
         let e = &row.entry;
-        let lmeta = std::fs::symlink_metadata(&e.path).ok();
-        let meta = std::fs::metadata(&e.path).ok().or_else(|| lmeta.clone());
+        let cached = self
+            .panel
+            .file_meta
+            .as_ref()
+            .filter(|(p, _)| *p == e.path)
+            .and_then(|(_, m)| m.as_ref());
 
         let preview: AnyElement = if e.mime.starts_with("image/") && !e.broken {
             img(e.path.clone())
@@ -1161,13 +1224,12 @@ impl FilesWindow {
             ("Имя", e.name.clone()),
             ("Тип", format!("{}  ({})", row.kind, e.mime)),
         ];
-        if let Some(m) = &meta {
-            use std::os::unix::fs::MetadataExt;
+        if let Some(m) = cached {
             props.push((
                 "Размер",
-                format!("{} ({} байт)", human_size(m.len()), group_digits(m.len())),
+                format!("{} ({} байт)", human_size(m.size), group_digits(m.size)),
             ));
-            props.push(("На диске", human_size(m.blocks() * 512)));
+            props.push(("На диске", human_size(m.blocks * 512)));
             props.push((
                 "Где",
                 e.path
@@ -1175,27 +1237,20 @@ impl FilesWindow {
                     .map(|p| p.display().to_string())
                     .unwrap_or_default(),
             ));
-            props.push(("Изменён", ops::format_mtime(m)));
-            if let Ok(acc) = m.accessed() {
-                let secs = acc
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_secs() as i64)
-                    .unwrap_or(0);
-                let now = unsafe { libc::time(std::ptr::null_mut()) } as i64;
-                props.push(("Открыт", dir::format_date(secs, now)));
+            props.push(("Изменён", m.mtime_str.clone()));
+            if let Some(at) = &m.atime_str {
+                props.push(("Открыт", at.clone()));
             }
             props.push((
                 "Права",
-                format!("{}  ({:o})", dir::mode_string(m.mode()), m.mode() & 0o7777),
+                format!("{}  ({:o})", dir::mode_string(m.mode), m.mode & 0o7777),
             ));
-            props.push((
-                "Владелец",
-                format!("{} : {}", dir::user_name(m.uid()), dir::group_name(m.gid())),
-            ));
+            props.push(("Владелец", m.owner_str.clone()));
         }
         if e.is_symlink {
-            let t = std::fs::read_link(&e.path)
-                .map(|t| t.display().to_string())
+            let t = cached
+                .and_then(|m| m.link_target.clone())
+                .or_else(|| row.link_target.clone())
                 .unwrap_or_default();
             props.push((
                 "Ссылка на",
@@ -1207,10 +1262,9 @@ impl FilesWindow {
             ));
         }
 
-        let perms = lmeta.as_ref().filter(|_| !e.is_symlink).map(|m| {
-            use std::os::unix::fs::MetadataExt;
-            permissions_grid(e.path.clone(), m.mode(), m.uid(), cx)
-        });
+        let perms = cached
+            .filter(|m| m.has_lmeta && !e.is_symlink)
+            .map(|m| permissions_grid(e.path.clone(), m.mode, m.uid, cx));
         let grid = div()
             .flex()
             .flex_col()
@@ -1345,8 +1399,11 @@ fn permissions_grid(
                                         &p,
                                         std::os::unix::fs::PermissionsExt::from_mode(new),
                                     ) {
-                                        // Список перечитается сам (inotify), панель — при отрисовке.
-                                        Ok(()) => cx.notify(),
+                                        // Сбрасываем кэш метаданных, чтобы панель сразу перечитала права.
+                                        Ok(()) => {
+                                            this.panel.file_meta = None;
+                                            cx.notify();
+                                        }
                                         Err(e) => {
                                             this.notice(format!("Права не изменены: {e}"), cx)
                                         }
@@ -1393,6 +1450,42 @@ fn read_head(path: &Path) -> String {
         .unwrap_or(0);
     buf.truncate(n);
     String::from_utf8_lossy(&buf).into_owned()
+}
+
+fn load_file_meta(path: &Path, is_symlink: bool) -> Option<FileMeta> {
+    use std::os::unix::fs::MetadataExt;
+    let lmeta = std::fs::symlink_metadata(path).ok();
+    let has_lmeta = lmeta.is_some();
+    let meta = std::fs::metadata(path).ok().or(lmeta)?;
+    let atime_str = meta.accessed().ok().map(|acc| {
+        let secs = acc
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        dir::format_date(secs, unix_now())
+    });
+    let link_target = if is_symlink {
+        std::fs::read_link(path)
+            .ok()
+            .map(|t| t.display().to_string())
+    } else {
+        None
+    };
+    Some(FileMeta {
+        size: meta.len(),
+        blocks: meta.blocks(),
+        mtime_str: ops::format_mtime(&meta),
+        atime_str,
+        mode: meta.mode(),
+        uid: meta.uid(),
+        owner_str: format!(
+            "{} : {}",
+            dir::user_name(meta.uid()),
+            dir::group_name(meta.gid())
+        ),
+        link_target,
+        has_lmeta,
+    })
 }
 
 fn describe_node(tree: &Tree, id: NodeId) -> String {
