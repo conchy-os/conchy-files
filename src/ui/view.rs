@@ -20,7 +20,7 @@ use super::{
 
 // Размеры при шрифте 13 px; растут вместе с `theme.font-size` из files.kdl.
 const BASE_FONT: f32 = 13.0;
-const ROW_H: f32 = 24.0;
+const ROW_H: f32 = 32.0;
 const COL_SIZE: f32 = 96.0;
 const COL_SHARE: f32 = 112.0;
 const COL_TYPE: f32 = 180.0;
@@ -98,7 +98,7 @@ impl FilesWindow {
             .items_center()
             .gap_1()
             .px_2()
-            .h(px(40.))
+            .h(px(48.))
             .flex_shrink_0()
             .bg(rgb(PANEL))
             .border_b_1()
@@ -448,6 +448,7 @@ impl FilesWindow {
             .border_r_1()
             .border_color(rgb(BORDER))
             .pb_2()
+            .child(div().px_4().py_3().text_size(px(22.)).child("Файлы"))
             .child(places_box)
             .child(heading("Устройства"))
             .children(self.render_devices(cx))
@@ -912,7 +913,7 @@ pub(super) fn side_row(id: impl Into<gpui::ElementId>, active: bool) -> gpui::St
         .flex()
         .items_center()
         .gap_2()
-        .h(px(28.))
+        .h(px(34.))
         .mx_1()
         .px_2()
         .rounded_md()
@@ -938,7 +939,7 @@ fn share_bar(share: Option<f64>, w: f32) -> impl IntoElement {
                 .left_0()
                 .h_full()
                 .rounded_sm()
-                .bg(rgb(0x3d59a1))
+                .bg(rgb(0x705543))
                 .w(px((s * w as f64) as f32)),
         )
         .child(

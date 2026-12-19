@@ -69,7 +69,7 @@ impl FilesWindow {
     fn tile(&self) -> (f32, f32) {
         let k = self.config.font_size / 13.0;
         match self.view_mode {
-            ViewMode::Icons => ((112.0 * k).round(), (118.0 * k).round()),
+            ViewMode::Icons => ((184.0 * k).round(), (154.0 * k).round()),
             _ => ((240.0 * k).round(), (26.0 * k).round()),
         }
     }
@@ -184,10 +184,10 @@ impl FilesWindow {
             .as_ref()
             .is_some_and(|c| c.mode == conchy_files::ops::Mode::Move && c.paths.contains(&path));
         let picture: AnyElement = if icons_view {
-            let size = (64.0 * self.config.font_size / 13.0).round();
+            let size = (96.0 * self.config.font_size / 13.0).round();
             match self.thumb(&path, &mime_type) {
                 Some(t) => img(t)
-                    .w(px(size))
+                    .w(px(w - 16.))
                     .h(px(size))
                     .object_fit(ObjectFit::Contain)
                     .into_any_element(),

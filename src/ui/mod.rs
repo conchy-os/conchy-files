@@ -145,14 +145,14 @@ pub fn bind_keys(cx: &mut App) {
 }
 
 // Палитра (Tokyo Night, как в стандартных конфигах Conchy).
-const BG: u32 = 0x1a1b26;
-const PANEL: u32 = 0x1f2335;
-const BORDER: u32 = 0x292e42;
-const TEXT: u32 = 0xc0caf5;
-const DIM: u32 = 0x737aa2;
-const ACCENT: u32 = 0x7aa2f7;
-const SEL_BG: u32 = 0x2e3c64;
-const DANGER: u32 = 0xf7768e;
+const BG: u32 = 0x000000;
+const PANEL: u32 = 0x101012;
+const BORDER: u32 = 0x303034;
+const TEXT: u32 = 0xefedeb;
+const DIM: u32 = 0xaaa8a6;
+const ACCENT: u32 = 0xe0bda6;
+const SEL_BG: u32 = 0x392d26;
+const DANGER: u32 = 0xeb9289;
 
 /// Строка списка: запись и заранее подготовленные подписи (готовятся в фоне).
 pub(crate) struct Row {
@@ -1223,7 +1223,7 @@ impl FilesWindow {
     fn update_title(&mut self, window: &mut Window) {
         let title = match self.pick_title() {
             Some(t) => t,
-            None => format!("{} — conchy-files", self.location_title()),
+            None => self.location_title(),
         };
         if title != self.title {
             window.set_window_title(&title);
@@ -1526,9 +1526,19 @@ impl Render for FilesWindow {
             .bg(rgb(BG))
             .text_color(rgb(TEXT))
             .text_size(px(self.config.font_size))
-            .child(self.render_toolbar(cx))
-            .children(self.render_tabs(cx))
-            .child(div().flex().flex_1().min_h_0().child(sidebar).child(list))
+            .font_family("Noto Sans")
+            .child(
+                div().flex().flex_1().min_h_0().child(sidebar).child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .child(self.render_toolbar(cx))
+                        .children(self.render_tabs(cx))
+                        .child(list),
+                ),
+            )
             .children(panel)
             .children(pick_bar)
             .child(self.render_status(cx))
