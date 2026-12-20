@@ -240,8 +240,8 @@ pub fn format_date(t: i64, now: i64) -> String {
     let today = crate::trash::local_tm(now);
     let time = format!("{:02}:{:02}", tm.tm_hour, tm.tm_min);
     match civil_day(&today) - civil_day(&tm) {
-        0 => format!("Сегодня, {time}"),
-        1 => format!("Вчера, {time}"),
+        0 => format!("{}, {time}", crate::language::tr("Today", "Сегодня")),
+        1 => format!("{}, {time}", crate::language::tr("Yesterday", "Вчера")),
         _ => format!(
             "{:02}.{:02}.{:04}, {time}",
             tm.tm_mday,
@@ -374,8 +374,9 @@ mod tests {
     fn dates_and_modes() {
         let now = 1_763_000_000; // ноябрь 2025
         assert!(
-            format_date(now - 60, now).starts_with("Сегодня")
-                || format_date(now - 60, now).starts_with("Вчера")
+            format_date(now - 60, now).starts_with(crate::language::tr("Today", "Сегодня"))
+                || format_date(now - 60, now)
+                    .starts_with(crate::language::tr("Yesterday", "Вчера"))
         );
         assert!(format_date(now - 86_400 * 30, now).contains('.'));
         assert_eq!(mode_string(0o100755), "rwxr-xr-x");
@@ -399,8 +400,14 @@ mod tests {
         let dec31 = mk_local(2025, 12, 31, 23, 45);
         let jan01 = mk_local(2026, 1, 1, 0, 15);
         let dec30 = mk_local(2025, 12, 30, 12, 0);
-        assert_eq!(format_date(dec31, jan01), "Вчера, 23:45");
-        assert_eq!(format_date(jan01, jan01), "Сегодня, 00:15");
+        assert_eq!(
+            format_date(dec31, jan01),
+            crate::language::tr("Yesterday, 23:45", "Вчера, 23:45")
+        );
+        assert_eq!(
+            format_date(jan01, jan01),
+            crate::language::tr("Today, 00:15", "Сегодня, 00:15")
+        );
         assert_eq!(format_date(dec30, jan01), "30.12.2025, 12:00");
     }
 }

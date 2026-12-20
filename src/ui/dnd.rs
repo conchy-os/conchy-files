@@ -95,11 +95,16 @@ impl FilesWindow {
         let dest = match target {
             Target::Trash => {
                 if external {
-                    return self
-                        .notice("Файлы из других программ в корзину не перетаскиваются", cx);
+                    return self.notice(
+                        conchy_files::language::tr(
+                            "Cannot move files from other applications to Trash by dragging",
+                            "Файлы из других программ в корзину не перетаскиваются",
+                        ),
+                        cx,
+                    );
                 }
                 return self.run_job(
-                    "Перемещение в корзину",
+                    conchy_files::language::tr("Moving to Trash", "Перемещение в корзину"),
                     JobKind::Normal,
                     cx,
                     move |p, _| ops::trash_all(&paths, p),
@@ -111,9 +116,9 @@ impl FilesWindow {
             return;
         };
         let title = if mode == Mode::Move {
-            "Перемещение"
+            conchy_files::language::tr("Moving", "Перемещение")
         } else {
-            "Копирование"
+            conchy_files::language::tr("Copying", "Копирование")
         };
         self.run_job(title, JobKind::Normal, cx, move |p, a| {
             ops::transfer(mode, &paths, &dest, p, a)
@@ -167,7 +172,13 @@ pub(super) fn bookmark_drop_target<E: InteractiveElement + Styled>(
             }
             if added > 0 {
                 this.places = conchy_files::places::places();
-                this.notice("Папка закреплена в боковой панели", cx);
+                this.notice(
+                    conchy_files::language::tr(
+                        "Folder pinned to sidebar",
+                        "Папка закреплена в боковой панели",
+                    ),
+                    cx,
+                );
             }
         }))
 }

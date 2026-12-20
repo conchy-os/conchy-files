@@ -56,7 +56,11 @@ impl Volume {
         if !self.label.is_empty() {
             return self.label.clone();
         }
-        format!("Том {}", crate::model::human_size(self.size))
+        format!(
+            "{} {}",
+            crate::language::tr("Volume", "Том"),
+            crate::model::human_size(self.size)
+        )
     }
 
     pub fn icon(&self) -> &'static str {
@@ -650,7 +654,10 @@ mod tests {
     #[test]
     fn names_like_gio() {
         assert_eq!(vol("ФЛЕШКА", 0).name(), "ФЛЕШКА");
-        assert_eq!(vol("", 32 << 30).name(), "Том 32.0 ГБ");
+        assert_eq!(
+            vol("", 32 << 30).name(),
+            crate::language::tr("Volume 32.0 GB", "Том 32.0 ГБ")
+        );
         assert!(vol("", 0).can_eject());
         assert_eq!(bytes_to_string(b"/dev/sdb1\0".to_vec()), "/dev/sdb1");
         assert!(user_visible(std::path::Path::new("/run/media/u/USB")));

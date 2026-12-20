@@ -109,7 +109,7 @@ impl FilesWindow {
                     "go-previous",
                     "‹",
                     !self.back.is_empty(),
-                    "Назад (Alt+←)",
+                    conchy_files::language::tr("Back (Alt+←)", "Назад (Alt+←)"),
                 )
                 .on_click(cx.listener(|this, _: &ClickEvent, w, cx| this.go_back(&GoBack, w, cx))),
             )
@@ -119,20 +119,31 @@ impl FilesWindow {
                     "go-next",
                     "›",
                     !self.forward.is_empty(),
-                    "Вперёд (Alt+→)",
+                    conchy_files::language::tr("Forward (Alt+→)", "Вперёд (Alt+→)"),
                 )
                 .on_click(
                     cx.listener(|this, _: &ClickEvent, w, cx| this.go_forward(&GoForward, w, cx)),
                 ),
             )
             .child(
-                nav("up", "go-up", "↑", parent, "Вверх (Alt+↑)")
-                    .on_click(cx.listener(|this, _: &ClickEvent, w, cx| this.go_up(&GoUp, w, cx))),
+                nav(
+                    "up",
+                    "go-up",
+                    "↑",
+                    parent,
+                    conchy_files::language::tr("Up (Alt+↑)", "Вверх (Alt+↑)"),
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, w, cx| this.go_up(&GoUp, w, cx))),
             )
             .child(
-                nav("home", "go-home", "⌂", true, "Домашняя папка (Alt+Home)").on_click(
-                    cx.listener(|this, _: &ClickEvent, w, cx| this.go_home(&GoHome, w, cx)),
-                ),
+                nav(
+                    "home",
+                    "go-home",
+                    "⌂",
+                    true,
+                    conchy_files::language::tr("Home (Alt+Home)", "Домашняя папка (Alt+Home)"),
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, w, cx| this.go_home(&GoHome, w, cx))),
             )
             .child(div().w(px(6.)))
             .child(self.render_location(cx))
@@ -143,7 +154,10 @@ impl FilesWindow {
                     "folder-new",
                     "+",
                     !self.in_trash() && self.search.is_none(),
-                    "Создать папку (Ctrl+Shift+N)",
+                    conchy_files::language::tr(
+                        "New folder (Ctrl+Shift+N)",
+                        "Создать папку (Ctrl+Shift+N)",
+                    ),
                 )
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                     this.run_cmd(super::actions::Cmd::NewFolder, cx)
@@ -155,7 +169,7 @@ impl FilesWindow {
                     "system-search",
                     "🔍",
                     !self.in_trash(),
-                    "Поиск (Ctrl+F)",
+                    conchy_files::language::tr("Search (Ctrl+F)", "Поиск (Ctrl+F)"),
                 )
                 .when(self.search.is_some(), |d| d.bg(rgb(SEL_BG)))
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -172,7 +186,11 @@ impl FilesWindow {
                     super::grid::ViewMode::Icons => ("view-grid", "⊞"),
                     super::grid::ViewMode::Compact => ("view-list-compact", "⋮"),
                 };
-                let tip = format!("Вид: {} (нажмите для переключения)", self.view_mode.label());
+                let tip = format!(
+                    "{} {}",
+                    conchy_files::language::tr("View:", "Вид:"),
+                    self.view_mode.label()
+                );
                 div()
                     .id("view-cycle")
                     .size(px(28.))
@@ -210,7 +228,10 @@ impl FilesWindow {
                     .when(!self.config.panel_visible, |d| {
                         d.hover(|s| s.bg(rgb(BORDER)))
                     })
-                    .tooltip(tooltip("Анализ диска и свойства (Ctrl+I)"))
+                    .tooltip(tooltip(conchy_files::language::tr(
+                        "Disk usage and properties (Ctrl+I)",
+                        "Анализ диска и свойства (Ctrl+I)",
+                    )))
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_panel(cx)))
                     .child(disk_chart_icon(self.config.panel_visible)),
             )
@@ -302,7 +323,10 @@ impl FilesWindow {
                 .cursor_pointer()
                 .text_color(rgb(DIM))
                 .hover(|s| s.bg(rgb(BORDER)).text_color(rgb(TEXT)))
-                .tooltip(tooltip("Новая вкладка (Ctrl+T)"))
+                .tooltip(tooltip(conchy_files::language::tr(
+                    "New tab (Ctrl+T)",
+                    "Новая вкладка (Ctrl+T)",
+                )))
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.new_tab(cx)))
                 .child("+"),
         );
@@ -332,7 +356,7 @@ impl FilesWindow {
                 crumbs = crumbs.child(crumb(
                     "crumb-trash",
                     "user-trash",
-                    "Корзина".into(),
+                    conchy_files::language::tr("Trash", "Корзина").into(),
                     true,
                     cx,
                     |_, _| {},
@@ -360,7 +384,11 @@ impl FilesWindow {
                     let (icon_name, label) = if p == home {
                         ("user-home", places::display_name(&p))
                     } else if p.parent().is_none() {
-                        ("drive-harddisk", "Файловая система".to_string())
+                        (
+                            "drive-harddisk",
+                            conchy_files::language::tr("File system", "Файловая система")
+                                .to_string(),
+                        )
                     } else {
                         ("", places::display_name(&p))
                     };
@@ -403,8 +431,13 @@ impl FilesWindow {
                 .text_size(px(11.))
                 .child(t)
         };
-        let mut places_box =
-            super::dnd::bookmark_drop_target(div().flex().flex_col().child(heading("Места")), cx);
+        let mut places_box = super::dnd::bookmark_drop_target(
+            div()
+                .flex()
+                .flex_col()
+                .child(heading(conchy_files::language::tr("Places", "Места"))),
+            cx,
+        );
 
         for (i, place) in self.places.iter().enumerate() {
             let active = place.target == self.location;
@@ -448,11 +481,17 @@ impl FilesWindow {
             .border_r_1()
             .border_color(rgb(BORDER))
             .pb_2()
-            .child(div().px_4().py_3().text_size(px(22.)).child("Файлы"))
+            .child(
+                div()
+                    .px_4()
+                    .py_3()
+                    .text_size(px(22.))
+                    .child(conchy_files::language::tr("Files", "Файлы")),
+            )
             .child(places_box)
-            .child(heading("Устройства"))
+            .child(heading(conchy_files::language::tr("Devices", "Устройства")))
             .children(self.render_devices(cx))
-            .child(heading("Сеть"))
+            .child(heading(conchy_files::language::tr("Network", "Сеть")))
             .children(self.render_network(cx))
     }
 
@@ -498,10 +537,17 @@ impl FilesWindow {
             .text_color(rgb(DIM))
             .border_b_1()
             .border_color(rgb(BORDER))
-            .child(header_cell("h-name", "Имя", SortKey::Name, None, false, cx))
+            .child(header_cell(
+                "h-name",
+                conchy_files::language::tr("Name", "Имя"),
+                SortKey::Name,
+                None,
+                false,
+                cx,
+            ))
             .child(header_cell(
                 "h-size",
-                "Размер",
+                conchy_files::language::tr("Size", "Размер"),
                 SortKey::Size,
                 Some(self.scaled(COL_SIZE)),
                 true,
@@ -510,7 +556,7 @@ impl FilesWindow {
             .when(self.show_share(), |d| {
                 d.child(header_cell(
                     "h-share",
-                    "% от папки",
+                    conchy_files::language::tr("% of folder", "% от папки"),
                     SortKey::Size,
                     Some(self.scaled(COL_SHARE)),
                     false,
@@ -520,11 +566,11 @@ impl FilesWindow {
             .child(header_cell(
                 "h-type",
                 if trash {
-                    "Исходное место"
+                    conchy_files::language::tr("Original location", "Исходное место")
                 } else if self.search.is_some() {
-                    "Где"
+                    conchy_files::language::tr("Location", "Где")
                 } else {
-                    "Тип"
+                    conchy_files::language::tr("Type", "Тип")
                 },
                 SortKey::Type,
                 Some(self.scaled(COL_TYPE)),
@@ -534,9 +580,9 @@ impl FilesWindow {
             .child(header_cell(
                 "h-date",
                 if trash {
-                    "Удалён"
+                    conchy_files::language::tr("Deleted", "Удалён")
                 } else {
-                    "Изменён"
+                    conchy_files::language::tr("Modified", "Изменён")
                 },
                 SortKey::Modified,
                 Some(self.scaled(COL_DATE)),
@@ -550,18 +596,22 @@ impl FilesWindow {
             let hidden = self.rows.len();
             placeholder(if let Some(s) = &self.search {
                 if s.running {
-                    "Поиск…".to_string()
+                    conchy_files::language::tr("Search…", "Поиск…").to_string()
                 } else if s.field.text.trim().is_empty() {
-                    "Введите часть имени или шаблон вроде *.pdf".to_string()
+                    conchy_files::language::tr(
+                        "Enter part of the name or a pattern such as *.pdf",
+                        "Введите часть имени или шаблон вроде *.pdf",
+                    )
+                    .to_string()
                 } else {
-                    "Ничего не найдено".to_string()
+                    conchy_files::language::tr("No results", "Ничего не найдено").to_string()
                 }
             } else if hidden > 0 {
                 format!("Только скрытые файлы ({hidden}) — Ctrl+H, чтобы показать")
             } else if trash {
-                "Корзина пуста".to_string()
+                conchy_files::language::tr("Trash is empty", "Корзина пуста").to_string()
             } else {
-                "Папка пуста".to_string()
+                conchy_files::language::tr("Folder is empty", "Папка пуста").to_string()
             })
         } else if grid {
             self.render_grid(window, cx)
@@ -724,7 +774,7 @@ impl FilesWindow {
     pub(super) fn render_status(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let sel = self.selected_rows();
         let text = if self.loading && self.rows.is_empty() {
-            "Загрузка…".to_string()
+            conchy_files::language::tr("Loading…", "Загрузка…").to_string()
         } else if sel.len() == 1 {
             // Как Thunar: «имя» (размер) тип.
             let r = &self.rows[sel[0]];
@@ -752,7 +802,8 @@ impl FilesWindow {
         } else if sel.len() > 1 {
             let size: u64 = sel.iter().map(|&i| total_size(&self.rows[i].entry)).sum();
             format!(
-                "Выбрано: {}  ({})",
+                "{} {}  ({})",
+                conchy_files::language::tr("Selected:", "Выбрано:"),
                 items_label(sel.len() as u64),
                 human_size(size)
             )
@@ -768,7 +819,11 @@ impl FilesWindow {
                 human_size(size)
             );
             if let Some((_, free)) = self.space {
-                s.push_str(&format!(",  свободно: {}", human_size(free)));
+                s.push_str(&format!(
+                    ",  {} {}",
+                    conchy_files::language::tr("free:", "свободно:"),
+                    human_size(free)
+                ));
             }
             s
         };

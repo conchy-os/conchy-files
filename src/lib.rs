@@ -7,6 +7,7 @@ pub mod dir;
 pub mod fm1;
 pub mod icons;
 pub mod instance;
+pub mod language;
 pub mod layout;
 pub mod mime;
 pub mod model;

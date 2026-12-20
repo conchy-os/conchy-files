@@ -311,13 +311,13 @@ pub fn places() -> Vec<Place> {
     }];
     if let Some(d) = get("DESKTOP").filter(|d| d.is_dir()) {
         v.push(Place {
-            name: "Рабочий стол".into(),
+            name: crate::language::tr("Desktop", "Рабочий стол").into(),
             target: Target::Dir(d),
             icon: "user-desktop".into(),
         });
     }
     v.push(Place {
-        name: "Корзина".into(),
+        name: crate::language::tr("Trash", "Корзина").into(),
         target: Target::Trash,
         icon: "user-trash".into(),
     });
@@ -414,7 +414,7 @@ pub fn mounts() -> Vec<Mount> {
             device: root.0.clone(),
             mount_point: "/".into(),
             fs_type: root.2.clone(),
-            name: "Файловая система".into(),
+            name: crate::language::tr("File system", "Файловая система").into(),
             total,
             free,
             removable: false,

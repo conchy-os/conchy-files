@@ -141,7 +141,13 @@ impl FilesWindow {
 
     pub(super) fn open_with_dialog(&mut self, files: Vec<PathBuf>, cx: &mut Context<Self>) {
         let Some(idx) = self.apps.clone() else {
-            return self.notice("Список программ ещё загружается", cx);
+            return self.notice(
+                conchy_files::language::tr(
+                    "Loading applications",
+                    "Список программ ещё загружается",
+                ),
+                cx,
+            );
         };
         let Some(first) = files.first() else { return };
         let mime = self.mime_of(first);
@@ -228,9 +234,9 @@ impl FilesWindow {
             if last_section != Some(*rec) {
                 last_section = Some(*rec);
                 let label = if *rec {
-                    "Рекомендуемые"
+                    conchy_files::language::tr("Recommended", "Рекомендуемые")
                 } else {
-                    "Другие программы"
+                    conchy_files::language::tr("Other applications", "Другие программы")
                 };
                 list = list.child(
                     div()
@@ -282,7 +288,15 @@ impl FilesWindow {
             );
         }
         if visible.is_empty() {
-            list = list.child(div().p_3().text_color(rgb(DIM)).child("Ничего не найдено"));
+            list = list.child(
+                div()
+                    .p_3()
+                    .text_color(rgb(DIM))
+                    .child(conchy_files::language::tr(
+                        "No results",
+                        "Ничего не найдено",
+                    )),
+            );
         }
         let make_default = ow.make_default;
         div()
@@ -305,7 +319,10 @@ impl FilesWindow {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(div().text_color(rgb(DIM)).child("Найти программу:"))
+                    .child(div().text_color(rgb(DIM)).child(conchy_files::language::tr(
+                        "Find application",
+                        "Найти программу:",
+                    )))
                     .child(ow.filter.render()),
             )
             .child(list)

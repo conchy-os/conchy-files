@@ -193,9 +193,11 @@ impl TabState {
 
 pub(crate) fn target_title(target: &Target) -> String {
     match target {
-        Target::Dir(p) if p.parent().is_none() => "Файловая система".into(),
+        Target::Dir(p) if p.parent().is_none() => {
+            conchy_files::language::tr("File system", "Файловая система").into()
+        }
         Target::Dir(p) => places::display_name(p),
-        Target::Trash => "Корзина".into(),
+        Target::Trash => conchy_files::language::tr("Trash", "Корзина").into(),
     }
 }
 
@@ -450,7 +452,13 @@ impl FilesWindow {
             self.reload(cx);
         }
         self.sync_panel(cx);
-        self.notice("Настройки из files.kdl применены", cx);
+        self.notice(
+            conchy_files::language::tr(
+                "Applied files.kdl settings",
+                "Настройки из files.kdl применены",
+            ),
+            cx,
+        );
         cx.notify();
     }
 
@@ -882,7 +890,10 @@ impl FilesWindow {
     pub(crate) fn open_row(&mut self, ix: usize, cx: &mut Context<Self>) {
         if self.in_trash() {
             return self.notice(
-                "Чтобы открыть файл из корзины, сначала восстановите его",
+                conchy_files::language::tr(
+                    "Restore the file from Trash before opening it",
+                    "Чтобы открыть файл из корзины, сначала восстановите его",
+                ),
                 cx,
             );
         }
@@ -918,7 +929,10 @@ impl FilesWindow {
         }
         if self.in_trash() {
             return self.notice(
-                "Чтобы открыть файл из корзины, сначала восстановите его",
+                conchy_files::language::tr(
+                    "Restore the file from Trash before opening it",
+                    "Чтобы открыть файл из корзины, сначала восстановите его",
+                ),
                 cx,
             );
         }
@@ -1143,7 +1157,10 @@ impl FilesWindow {
             return match conchy_files::remote::Remote::parse(text) {
                 Some(r) => self.mount_remote(r, None, cx),
                 None => self.notice(
-                    "Поддерживаются sftp://, smb://, ftp://, dav:// и davs://",
+                    conchy_files::language::tr(
+                        "Supports sftp://, smb://, ftp://, dav:// and davs://",
+                        "Поддерживаются sftp://, smb://, ftp://, dav:// и davs://",
+                    ),
                     cx,
                 ),
             };
@@ -1242,8 +1259,13 @@ fn read_location(
 ) -> Result<Vec<Row>, String> {
     let entries = match target {
         Target::Dir(p) => dir::list(p, count_items).map_err(|e| match e.kind() {
-            std::io::ErrorKind::PermissionDenied => "Нет доступа к этой папке".to_string(),
-            std::io::ErrorKind::NotFound => "Папка не существует".to_string(),
+            std::io::ErrorKind::PermissionDenied => {
+                conchy_files::language::tr("Access denied", "Нет доступа к этой папке").to_string()
+            }
+            std::io::ErrorKind::NotFound => {
+                conchy_files::language::tr("Folder does not exist", "Папка не существует")
+                    .to_string()
+            }
             _ => e.to_string(),
         })?,
         Target::Trash => trash::list(tops)
@@ -1331,7 +1353,7 @@ fn icon_and_kind(e: &Entry, special: &HashMap<PathBuf, String>) -> (Option<PathB
             .parent()
             .map(|p| p.display().to_string())
             .unwrap_or_default(),
-        None if e.broken => "Битая ссылка".into(),
+        None if e.broken => conchy_files::language::tr("Broken link", "Битая ссылка").into(),
         None if e.is_symlink => format!("Ссылка: {}", db.describe(&e.mime)),
         None => db.describe(&e.mime),
     };
@@ -1340,6 +1362,12 @@ fn icon_and_kind(e: &Entry, special: &HashMap<PathBuf, String>) -> (Option<PathB
 
 /// «1 элемент», «3 элемента», «7 элементов».
 pub(crate) fn items_label(n: u64) -> String {
+    if !conchy_files::language::russian() {
+        return format!("{n} {}", if n == 1 { "item" } else { "items" });
+    }
+    russian_items_label(n)
+}
+fn russian_items_label(n: u64) -> String {
     let word = match (n % 10, n % 100) {
         (_, 11..=14) => "элементов",
         (1, _) => "элемент",
@@ -1553,13 +1581,13 @@ mod tests {
 
     #[test]
     fn russian_plurals() {
-        assert_eq!(items_label(1), "1 элемент");
-        assert_eq!(items_label(3), "3 элемента");
-        assert_eq!(items_label(11), "11 элементов");
-        assert_eq!(items_label(12), "12 элементов");
-        assert_eq!(items_label(22), "22 элемента");
-        assert_eq!(items_label(21), "21 элемент");
-        assert_eq!(items_label(0), "0 элементов");
+        assert_eq!(russian_items_label(1), "1 элемент");
+        assert_eq!(russian_items_label(3), "3 элемента");
+        assert_eq!(russian_items_label(11), "11 элементов");
+        assert_eq!(russian_items_label(12), "12 элементов");
+        assert_eq!(russian_items_label(22), "22 элемента");
+        assert_eq!(russian_items_label(21), "21 элемент");
+        assert_eq!(russian_items_label(0), "0 элементов");
     }
 
     #[test]

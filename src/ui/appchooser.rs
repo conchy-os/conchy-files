@@ -149,7 +149,7 @@ impl Render for AppChooserWindow {
                 );
             }
         }
-        window.set_window_title("Открыть с помощью");
+        window.set_window_title(conchy_files::language::tr("Open with", "Открыть с помощью"));
         let subject = if !self.req.filename.is_empty() {
             self.req.filename.clone()
         } else {
@@ -207,9 +207,9 @@ impl Render for AppChooserWindow {
         }
         if visible.is_empty() {
             let text = if self.apps.is_none() {
-                "Загрузка…"
+                conchy_files::language::tr("Loading…", "Загрузка…")
             } else {
-                "Ничего не найдено"
+                conchy_files::language::tr("No results", "Ничего не найдено")
             };
             list = list.child(div().p_3().text_color(rgb(DIM)).child(text));
         }
@@ -244,7 +244,8 @@ impl Render for AppChooserWindow {
             .text_color(rgb(TEXT))
             .child(div().text_sm().font_weight(gpui::FontWeight::BOLD).child(
                 if subject.is_empty() {
-                    "Выберите приложение".to_string()
+                    conchy_files::language::tr("Choose application", "Выберите приложение")
+                        .to_string()
                 } else {
                     format!("Открыть «{subject}»")
                 },
@@ -258,12 +259,20 @@ impl Render for AppChooserWindow {
                     .justify_end()
                     .gap_2()
                     .child(
-                        btn("ac-cancel", "Отмена", false)
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.cancel(cx))),
+                        btn(
+                            "ac-cancel",
+                            conchy_files::language::tr("Cancel", "Отмена"),
+                            false,
+                        )
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.cancel(cx))),
                     )
                     .child(
-                        btn("ac-ok", "Выбрать", true)
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.accept(cx))),
+                        btn(
+                            "ac-ok",
+                            conchy_files::language::tr("Select", "Выбрать"),
+                            true,
+                        )
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.accept(cx))),
                     ),
             )
     }
