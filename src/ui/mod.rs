@@ -202,6 +202,7 @@ pub(crate) fn target_title(target: &Target) -> String {
 }
 
 pub struct FilesWindow {
+    glass: bool,
     focus: FocusHandle,
     location: Target,
     back: Vec<Target>,
@@ -314,6 +315,7 @@ impl FilesWindow {
             (Target::Dir(parent), vec![start])
         };
         let mut this = Self {
+            glass: settings.glass(),
             focus,
             location: location.clone(),
             back: Vec::new(),
@@ -404,6 +406,7 @@ impl FilesWindow {
     fn reload_config(&mut self, cx: &mut Context<Self>) {
         match self.settings.load() {
             Ok(c) => {
+                self.glass = self.settings.glass();
                 self.custom = self.settings.actions();
                 self.apply_config(c, cx)
             }
@@ -1551,7 +1554,11 @@ impl Render for FilesWindow {
             .size_full()
             .flex()
             .flex_col()
-            .bg(rgb(BG))
+            .bg(if self.glass {
+                gpui::rgba(0x101012a3)
+            } else {
+                rgb(BG)
+            })
             .text_color(rgb(TEXT))
             .text_size(px(self.config.font_size))
             .font_family("Noto Sans")

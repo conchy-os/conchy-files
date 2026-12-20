@@ -331,6 +331,11 @@ fn open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             app_id: Some("conchy-files".into()),
+            window_background: if gpu::is_software_vulkan_expected() {
+                gpui::WindowBackgroundAppearance::Opaque
+            } else {
+                gpui::WindowBackgroundAppearance::Transparent
+            },
             ..Default::default()
         },
         |window, cx| cx.new(|cx| ui::FilesWindow::new(path, select, settings, config, window, cx)),
