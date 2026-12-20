@@ -243,7 +243,7 @@ impl FilesWindow {
                     && eject
                     && notify::send(
                         &format!("«{}» можно извлечь", v.name()),
-                        "Устройство отключено",
+                        conchy_files::language::tr("Device disconnected", "Устройство отключено"),
                         "media-removable",
                     );
                 (res, notified)
@@ -287,14 +287,14 @@ impl FilesWindow {
         let items = if locked {
             vec![
                 Some(MenuItem::new(
-                    "Разблокировать…",
+                    conchy_files::language::tr("Unlock…", "Разблокировать…"),
                     "",
                     Cmd::OpenDevice(ix),
                     true,
                 )),
                 None,
                 Some(MenuItem::new(
-                    "Безопасно извлечь",
+                    conchy_files::language::tr("Safely remove", "Безопасно извлечь"),
                     "",
                     Cmd::Eject(ix),
                     v.can_eject(),
@@ -302,12 +302,27 @@ impl FilesWindow {
             ]
         } else {
             vec![
-                Some(MenuItem::new("Открыть", "", Cmd::OpenDevice(ix), true)),
-                None,
-                Some(MenuItem::new("Подключить", "", Cmd::Mount(ix), !mounted)),
-                Some(MenuItem::new("Отключить", "", Cmd::Unmount(ix), mounted)),
                 Some(MenuItem::new(
-                    "Безопасно извлечь",
+                    conchy_files::language::tr("Open", "Открыть"),
+                    "",
+                    Cmd::OpenDevice(ix),
+                    true,
+                )),
+                None,
+                Some(MenuItem::new(
+                    conchy_files::language::tr("Connect", "Подключить"),
+                    "",
+                    Cmd::Mount(ix),
+                    !mounted,
+                )),
+                Some(MenuItem::new(
+                    conchy_files::language::tr("Disconnect", "Отключить"),
+                    "",
+                    Cmd::Unmount(ix),
+                    mounted,
+                )),
+                Some(MenuItem::new(
+                    conchy_files::language::tr("Safely remove", "Безопасно извлечь"),
                     "",
                     Cmd::Eject(ix),
                     v.can_eject(),
@@ -409,14 +424,14 @@ impl FilesWindow {
             }
             let status = if busy {
                 Some(if locked {
-                    "Разблокировка…"
+                    conchy_files::language::tr("Unlocking…", "Разблокировка…")
                 } else if v.mount_point.is_some() {
-                    "Отключение…"
+                    conchy_files::language::tr("Disconnecting…", "Отключение…")
                 } else {
-                    "Подключение…"
+                    conchy_files::language::tr("Connecting…", "Подключение…")
                 })
             } else if locked {
-                Some("Зашифрован")
+                Some(conchy_files::language::tr("Encrypted", "Зашифрован"))
             } else {
                 None
             };
@@ -470,7 +485,10 @@ impl FilesWindow {
                         .justify_center()
                         .rounded_md()
                         .hover(|s| s.bg(rgb(BORDER)))
-                        .tooltip(tooltip("Безопасно извлечь"))
+                        .tooltip(tooltip(conchy_files::language::tr(
+                            "Safely remove",
+                            "Безопасно извлечь",
+                        )))
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |this, _: &MouseDownEvent, _, cx| {

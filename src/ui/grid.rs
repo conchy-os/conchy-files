@@ -33,9 +33,9 @@ impl ViewMode {
 
     pub fn label(self) -> &'static str {
         match self {
-            ViewMode::Icons => "Значки",
-            ViewMode::List => "Подробно",
-            ViewMode::Compact => "Компактный",
+            ViewMode::Icons => conchy_files::language::tr("Icons", "Значки"),
+            ViewMode::List => conchy_files::language::tr("Details", "Подробно"),
+            ViewMode::Compact => conchy_files::language::tr("Compact", "Компактный"),
         }
     }
 }

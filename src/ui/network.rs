@@ -39,7 +39,13 @@ impl FilesWindow {
                     }
                     Err(MountError::NeedPassword) => {
                         this.dialog = Some(Dialog::Password {
-                            error: tried_password.then(|| "Пароль не подошёл".to_string()),
+                            error: tried_password.then(|| {
+                                conchy_files::language::tr(
+                                    "Incorrect password",
+                                    "Пароль не подошёл",
+                                )
+                                .to_string()
+                            }),
                             remote: r,
                             field: TextField::new("", 0..0),
                         });
@@ -79,7 +85,11 @@ impl FilesWindow {
                 this.remotes = remote::mounted();
                 if let Err(e) = res {
                     this.dialog = Some(Dialog::Errors {
-                        title: "Не удалось отключить сетевую папку".into(),
+                        title: conchy_files::language::tr(
+                            "Could not disconnect network folder",
+                            "Не удалось отключить сетевую папку",
+                        )
+                        .into(),
                         errors: vec![(mp, e)],
                     });
                 }
@@ -145,7 +155,10 @@ impl FilesWindow {
                             .justify_center()
                             .rounded_md()
                             .hover(|s| s.bg(rgb(BORDER)))
-                            .tooltip(tooltip("Отключить"))
+                            .tooltip(tooltip(conchy_files::language::tr(
+                                "Disconnect",
+                                "Отключить",
+                            )))
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |this, _: &MouseDownEvent, _, cx| {
@@ -161,9 +174,10 @@ impl FilesWindow {
 
         out.push(
             side_row("connect-server", false)
-                .tooltip(tooltip(
+                .tooltip(tooltip(conchy_files::language::tr(
+                    "Connect via sftp://, smb://, ftp://, dav:// or davs://",
                     "Подключиться по sftp://, smb://, ftp://, dav:// или davs://",
-                ))
+                )))
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                     this.open_connect_dialog(cx);
                 }))
@@ -176,7 +190,10 @@ impl FilesWindow {
                         .text_ellipsis()
                         .whitespace_nowrap()
                         .text_color(rgb(super::DIM))
-                        .child("Подключиться к серверу…"),
+                        .child(conchy_files::language::tr(
+                            "Connect to server…",
+                            "Подключиться к серверу…",
+                        )),
                 )
                 .into_any_element(),
         );

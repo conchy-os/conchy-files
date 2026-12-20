@@ -35,7 +35,13 @@ impl SearchState {
 impl FilesWindow {
     pub(super) fn start_search(&mut self, cx: &mut Context<Self>) {
         let Some(root) = self.current_dir().map(Path::to_path_buf) else {
-            return self.notice("В корзине поиск не работает", cx);
+            return self.notice(
+                conchy_files::language::tr(
+                    "Search is unavailable in Trash",
+                    "В корзине поиск не работает",
+                ),
+                cx,
+            );
         };
         match &mut self.search {
             Some(s) => s.editing = true,
@@ -203,7 +209,11 @@ impl FilesWindow {
                 .min_w_0()
                 .items_center()
                 .gap_2()
-                .child(div().text_color(rgb(DIM)).child("Поиск:"))
+                .child(
+                    div()
+                        .text_color(rgb(DIM))
+                        .child(conchy_files::language::tr("Search:", "Поиск:")),
+                )
                 .child(
                     div()
                         .id("search-field")

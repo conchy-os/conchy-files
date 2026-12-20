@@ -271,7 +271,10 @@ impl FilesWindow {
             logic::KIND_SAVE => self.accept_save(cx),
             logic::KIND_SAVE_FILES => {
                 let Some(folder) = self.chosen_folder() else {
-                    return self.notice("Выберите папку", cx);
+                    return self.notice(
+                        conchy_files::language::tr("Choose folder", "Выберите папку"),
+                        cx,
+                    );
                 };
                 // Имена файлов дописываются к папке; занятые — получают свободное имя.
                 let paths: Vec<PathBuf> = p
@@ -303,7 +306,10 @@ impl FilesWindow {
                     dirs
                 };
                 if dirs.is_empty() {
-                    return self.notice("Выберите папку", cx);
+                    return self.notice(
+                        conchy_files::language::tr("Choose folder", "Выберите папку"),
+                        cx,
+                    );
                 }
                 let single = !p.req.multiple;
                 self.pick_finish(
@@ -324,7 +330,10 @@ impl FilesWindow {
                     .map(|i| self.rows[i].entry.path.clone())
                     .collect();
                 if files.is_empty() {
-                    return self.notice("Выберите файл", cx);
+                    return self.notice(
+                        conchy_files::language::tr("Choose file", "Выберите файл"),
+                        cx,
+                    );
                 }
                 self.pick_finish(response::OK, files, cx);
             }
@@ -348,7 +357,10 @@ impl FilesWindow {
             .map(|f| f.text.trim().to_string())
             .unwrap_or_default();
         if name.is_empty() {
-            return self.notice("Введите имя файла", cx);
+            return self.notice(
+                conchy_files::language::tr("Enter a filename", "Введите имя файла"),
+                cx,
+            );
         }
         let target = if name.starts_with('/') {
             PathBuf::from(&name)
@@ -356,7 +368,10 @@ impl FilesWindow {
             places::home().join(rest.trim_start_matches('/'))
         } else {
             let Some(folder) = self.current_dir() else {
-                return self.notice("Сюда сохранять нельзя", cx);
+                return self.notice(
+                    conchy_files::language::tr("Cannot save here", "Сюда сохранять нельзя"),
+                    cx,
+                );
             };
             match logic::save_target(folder, &name) {
                 Ok(p) => p,
@@ -378,9 +393,12 @@ impl FilesWindow {
                     .unwrap_or_default();
                 self.dialog = Some(Dialog::Confirm {
                     title: format!("Заменить «{shown}»?"),
-                    body: "Файл с таким именем уже существует. Его содержимое будет заменено."
-                        .into(),
-                    ok: "Заменить",
+                    body: conchy_files::language::tr(
+                        "An existing file with the same name will be replaced.",
+                        "Файл с таким именем уже существует. Его содержимое будет заменено.",
+                    )
+                    .into(),
+                    ok: conchy_files::language::tr("Replace", "Заменить"),
                     action: ConfirmAction::Overwrite(target),
                 });
                 cx.notify();
@@ -389,7 +407,10 @@ impl FilesWindow {
                 if target.parent().is_some_and(|d| d.is_dir()) {
                     self.pick_finish(response::OK, vec![target], cx);
                 } else {
-                    self.notice("Такой папки нет", cx);
+                    self.notice(
+                        conchy_files::language::tr("Folder not found", "Такой папки нет"),
+                        cx,
+                    );
                 }
             }
         }
@@ -619,8 +640,12 @@ impl FilesWindow {
         controls = controls
             .child(div().flex_1())
             .child(
-                btn("pick-cancel", "Отмена".into(), false)
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.pick_cancel(cx))),
+                btn(
+                    "pick-cancel",
+                    conchy_files::language::tr("Cancel", "Отмена").into(),
+                    false,
+                )
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.pick_cancel(cx))),
             )
             .child(
                 btn("pick-accept", p.label.clone(), true)
@@ -644,7 +669,12 @@ impl FilesWindow {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(div().w(px(48.)).text_color(rgb(DIM)).child("Имя:"))
+                    .child(
+                        div()
+                            .w(px(48.))
+                            .text_color(rgb(DIM))
+                            .child(conchy_files::language::tr("Name:", "Имя:")),
+                    )
                     .child(
                         div()
                             .flex_1()

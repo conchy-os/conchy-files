@@ -711,7 +711,10 @@ impl FilesWindow {
             PanelTarget::File(ix) => self.render_file_panel(ix, cx),
             PanelTarget::Dir(p) => self.render_dir_panel(&p, cx),
             PanelTarget::Trash => self.render_trash_panel(),
-            PanelTarget::Nothing => placeholder("Нечего показать"),
+            PanelTarget::Nothing => placeholder(conchy_files::language::tr(
+                "Nothing to show",
+                "Нечего показать",
+            )),
         };
         Some(
             div()
@@ -775,12 +778,18 @@ impl FilesWindow {
                     .into_any_element();
             }
             if self.panel.loading.is_some() {
-                return placeholder("Загрузка анализа из кеша…");
+                return placeholder(conchy_files::language::tr(
+                    "Loading cached analysis…",
+                    "Загрузка анализа из кеша…",
+                ));
             }
             if let Some((_, e)) = &self.panel.failed {
                 return placeholder(&format!("Не удалось проанализировать: {e}"));
             }
-            return placeholder("Анализ появится, когда папка будет просканирована");
+            return placeholder(conchy_files::language::tr(
+                "Disk usage will appear after the scan",
+                "Анализ появится, когда папка будет просканирована",
+            ));
         };
 
         let tree = &a.tree;
@@ -789,7 +798,9 @@ impl FilesWindow {
 
         let title = match mount {
             Some(m) => m.name.clone(),
-            None if p.parent().is_none() => "Файловая система".into(),
+            None if p.parent().is_none() => {
+                conchy_files::language::tr("File system", "Файловая система").into()
+            }
             None => ops::display_name(p),
         };
         let facts = match self.panel.hovered.as_ref().map(|c| &c.kind) {
@@ -872,12 +883,14 @@ impl FilesWindow {
                     .child(meta),
             )
             .child(
-                small_button("panel-rescan", "Обновить").on_click(cx.listener(
-                    move |this, _: &ClickEvent, _, cx| {
-                        this.start_scan(root.clone(), cx);
-                        cx.notify();
-                    },
-                )),
+                small_button(
+                    "panel-rescan",
+                    conchy_files::language::tr("Refresh", "Обновить"),
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.start_scan(root.clone(), cx);
+                    cx.notify();
+                })),
             );
 
         let disk = mount.map(|m| {
@@ -1053,11 +1066,14 @@ impl FilesWindow {
             .overflow_y_scroll()
             .border_l_1()
             .border_color(rgb(BORDER))
-            .child(heading("Типы файлов"));
+            .child(heading(conchy_files::language::tr(
+                "File types",
+                "Типы файлов",
+            )));
         for t in s.types.iter().take(TOP_N) {
             let ext = &tree.types[t.kind as usize].ext;
             let label = if ext.is_empty() {
-                "без расширения".to_string()
+                conchy_files::language::tr("No extension", "без расширения").to_string()
             } else {
                 format!(".{ext}")
             };
@@ -1108,7 +1124,10 @@ impl FilesWindow {
             );
         }
 
-        col = col.child(heading("Самые крупные файлы"));
+        col = col.child(heading(conchy_files::language::tr(
+            "Largest files",
+            "Самые крупные файлы",
+        )));
         for (i, &id) in s.largest.iter().enumerate() {
             let n = tree.node(id);
             let path = tree.path(id);
@@ -1221,31 +1240,40 @@ impl FilesWindow {
         };
 
         let mut props: Vec<(&str, String)> = vec![
-            ("Имя", e.name.clone()),
+            (conchy_files::language::tr("Name", "Имя"), e.name.clone()),
             ("Тип", format!("{}  ({})", row.kind, e.mime)),
         ];
         if let Some(m) = cached {
             props.push((
-                "Размер",
+                conchy_files::language::tr("Size", "Размер"),
                 format!("{} ({} байт)", human_size(m.size), group_digits(m.size)),
             ));
-            props.push(("На диске", human_size(m.blocks * 512)));
             props.push((
-                "Где",
+                conchy_files::language::tr("On disk", "На диске"),
+                human_size(m.blocks * 512),
+            ));
+            props.push((
+                conchy_files::language::tr("Location", "Где"),
                 e.path
                     .parent()
                     .map(|p| p.display().to_string())
                     .unwrap_or_default(),
             ));
-            props.push(("Изменён", m.mtime_str.clone()));
+            props.push((
+                conchy_files::language::tr("Modified", "Изменён"),
+                m.mtime_str.clone(),
+            ));
             if let Some(at) = &m.atime_str {
-                props.push(("Открыт", at.clone()));
+                props.push((conchy_files::language::tr("Opened", "Открыт"), at.clone()));
             }
             props.push((
-                "Права",
+                conchy_files::language::tr("Permissions", "Права"),
                 format!("{}  ({:o})", dir::mode_string(m.mode), m.mode & 0o7777),
             ));
-            props.push(("Владелец", m.owner_str.clone()));
+            props.push((
+                conchy_files::language::tr("Owner", "Владелец"),
+                m.owner_str.clone(),
+            ));
         }
         if e.is_symlink {
             let t = cached
@@ -1253,7 +1281,7 @@ impl FilesWindow {
                 .or_else(|| row.link_target.clone())
                 .unwrap_or_default();
             props.push((
-                "Ссылка на",
+                conchy_files::language::tr("Link target", "Ссылка на"),
                 if e.broken {
                     format!("{t} (не существует)")
                 } else {
@@ -1360,9 +1388,9 @@ fn permissions_grid(
             .gap_3()
             .text_color(rgb(DIM))
             .child(div().w(px(90.)).child(if mine {
-                "Права"
+                conchy_files::language::tr("Permissions", "Права")
             } else {
-                "Права (только чтение)"
+                conchy_files::language::tr("Permissions (read only)", "Права (только чтение)")
             }))
             .children(["чтение", "запись", "запуск"].map(|h| div().w(px(64.)).child(h))),
     );

@@ -175,7 +175,13 @@ impl FilesWindow {
                 match conchy_files::places::rename_bookmark(&path, &label) {
                     Ok(()) => {
                         self.places = conchy_files::places::places();
-                        self.notice("Закладка переименована", cx);
+                        self.notice(
+                            conchy_files::language::tr(
+                                "Bookmark renamed",
+                                "Закладка переименована",
+                            ),
+                            cx,
+                        );
                     }
                     Err(e) => {
                         self.dialog = Some(Dialog::Name {
@@ -241,16 +247,16 @@ impl FilesWindow {
                 } else if !same {
                     match purpose {
                         NamePurpose::Rename(path) => self.run_job(
-                            "Переименование",
+                            conchy_files::language::tr("Renaming", "Переименование"),
                             JobKind::Normal,
                             cx,
                             move |_, _| ops::rename(&path, &name),
                         ),
                         NamePurpose::Create { parent, is_dir } => {
                             let title = if is_dir {
-                                "Создание папки"
+                                conchy_files::language::tr("Creating folder", "Создание папки")
                             } else {
-                                "Создание файла"
+                                conchy_files::language::tr("Creating file", "Создание файла")
                             };
                             self.run_job(title, JobKind::Normal, cx, move |_, _| {
                                 ops::create(&parent, &name, is_dir)
@@ -266,9 +272,12 @@ impl FilesWindow {
                 action: ConfirmAction::Delete(paths),
                 ..
             }) => {
-                self.run_job("Удаление", JobKind::NoUndo, cx, move |p, _| {
-                    ops::delete_all(&paths, p)
-                });
+                self.run_job(
+                    conchy_files::language::tr("Deleting", "Удаление"),
+                    JobKind::NoUndo,
+                    cx,
+                    move |p, _| ops::delete_all(&paths, p),
+                );
             }
             Some(Dialog::Confirm {
                 action: ConfirmAction::Overwrite(path),
@@ -281,7 +290,7 @@ impl FilesWindow {
                 ..
             }) => {
                 self.run_job(
-                    "Удаление из корзины",
+                    conchy_files::language::tr("Removing from Trash", "Удаление из корзины"),
                     JobKind::NoUndo,
                     cx,
                     move |p, _| ops::erase_all(&items, p),
@@ -310,7 +319,11 @@ impl FilesWindow {
                         self.dialog = Some(Dialog::Connect {
                             field,
                             error: Some(
-                                "Введите адрес: sftp://, smb://, ftp://, dav:// или davs://".into(),
+                                conchy_files::language::tr(
+                                    "Enter an address (sftp://, smb://, ftp://, dav:// or davs://)",
+                                    "Введите адрес: sftp://, smb://, ftp://, dav:// или davs://",
+                                )
+                                .into(),
                             ),
                         });
                     }
@@ -350,24 +363,24 @@ impl FilesWindow {
                 let (title, hint, ok) = match purpose {
                     NamePurpose::Rename(p) => (
                         format!("Переименовать «{}»", ops::display_name(p)),
-                        "Имя:",
-                        "Переименовать",
+                        conchy_files::language::tr("Name:", "Имя:"),
+                        conchy_files::language::tr("Rename", "Переименовать"),
                     ),
                     NamePurpose::Create { is_dir: true, .. } => {
-                        ("Новая папка".to_string(), "Имя:", "Создать")
+                        (conchy_files::language::tr("New folder", "Новая папка").to_string(), conchy_files::language::tr("Name:", "Имя:"), conchy_files::language::tr("Create", "Создать"))
                     }
                     NamePurpose::Create { is_dir: false, .. } => {
-                        ("Новый пустой файл".to_string(), "Имя:", "Создать")
+                        (conchy_files::language::tr("New empty file", "Новый пустой файл").to_string(), conchy_files::language::tr("Name:", "Имя:"), conchy_files::language::tr("Create", "Создать"))
                     }
                     NamePurpose::RenameBookmark(p) => (
                         format!("Переименовать закладку «{}»", ops::display_name(p)),
-                        "Название (пусто — имя папки):",
-                        "Сохранить",
+                        conchy_files::language::tr("Name (leave blank for folder name)", "Название (пусто — имя папки):"),
+                        conchy_files::language::tr("Save", "Сохранить"),
                     ),
                     NamePurpose::Compress { .. } => (
-                        "Сжать в архив".to_string(),
-                        "Имя архива (.tar.gz, .zip, .tar.zst, .7z):",
-                        "Сжать",
+                        conchy_files::language::tr("Compress to archive", "Сжать в архив").to_string(),
+                        conchy_files::language::tr("Archive name (.tar.gz, .zip, .tar.zst, .7z)", "Имя архива (.tar.gz, .zip, .tar.zst, .7z):"),
+                        conchy_files::language::tr("Compress", "Сжать"),
                     ),
                 };
                 card(title)
@@ -378,7 +391,7 @@ impl FilesWindow {
                     })
                     .child(
                         buttons()
-                            .child(button("cancel", "Отмена", false, cx, |this, cx| {
+                            .child(button("cancel", conchy_files::language::tr("Cancel", "Отмена"), false, cx, |this, cx| {
                                 this.dialog_cancel(cx)
                             }))
                             .child(button("ok", ok, true, cx, |this, cx| {
@@ -392,7 +405,7 @@ impl FilesWindow {
                 .child(div().text_color(rgb(DIM)).child(body.clone()))
                 .child(
                     buttons()
-                        .child(button("cancel", "Отмена", false, cx, |this, cx| {
+                        .child(button("cancel", conchy_files::language::tr("Cancel", "Отмена"), false, cx, |this, cx| {
                             this.dialog_cancel(cx)
                         }))
                         .child(
@@ -428,9 +441,9 @@ impl FilesWindow {
                     "этим файлом?"
                 };
                 let main = if c.can_merge() {
-                    "Объединить"
+                    conchy_files::language::tr("Merge", "Объединить")
                 } else {
-                    "Заменить"
+                    conchy_files::language::tr("Replace", "Заменить")
                 };
                 let apply_all = *apply_all;
                 card(head)
@@ -464,23 +477,23 @@ impl FilesWindow {
                                         d.bg(rgb(ACCENT)).text_color(rgb(BG)).child("✓")
                                     }),
                             )
-                            .child("Применить ко всем таким случаям (пробел)"),
+                            .child(conchy_files::language::tr("Apply to all (Space)", "Применить ко всем таким случаям (пробел)")),
                     )
                     .child(
                         buttons()
-                            .child(button("cancel", "Отмена", false, cx, |this, cx| {
+                            .child(button("cancel", conchy_files::language::tr("Cancel", "Отмена"), false, cx, |this, cx| {
                                 this.dialog_cancel(cx)
                             }))
                             .child(button(
                                 "skip",
-                                "Пропустить",
+                                conchy_files::language::tr("Skip", "Пропустить"),
                                 false,
                                 cx,
                                 |this, cx| this.answer_conflict(Resolution::Skip, cx),
                             ))
                             .child(button(
                                 "rename",
-                                "Переименовать",
+                                conchy_files::language::tr("Rename", "Переименовать"),
                                 false,
                                 cx,
                                 |this, cx| this.answer_conflict(Resolution::Rename, cx),
@@ -495,10 +508,10 @@ impl FilesWindow {
                 .child(self.render_open_with(ow, cx))
                 .child(
                     buttons()
-                        .child(button("cancel", "Отмена", false, cx, |this, cx| {
+                        .child(button("cancel", conchy_files::language::tr("Cancel", "Отмена"), false, cx, |this, cx| {
                             this.dialog_cancel(cx)
                         }))
-                        .child(button("ok", "Открыть", true, cx, |this, cx| {
+                        .child(button("ok", conchy_files::language::tr("Open", "Открыть"), true, cx, |this, cx| {
                             this.dialog_confirm(cx)
                         })),
                 ),
@@ -510,7 +523,7 @@ impl FilesWindow {
                 .child(
                     div()
                         .text_color(rgb(DIM))
-                        .child("Сервер просит пароль. Он не сохраняется."),
+                        .child(conchy_files::language::tr("The server requires a password. It will not be saved.", "Сервер просит пароль. Он не сохраняется.")),
                 )
                 .child(field.render_masked())
                 .when_some(error.clone(), |d, e| {
@@ -518,18 +531,18 @@ impl FilesWindow {
                 })
                 .child(
                     buttons()
-                        .child(button("cancel", "Отмена", false, cx, |this, cx| {
+                        .child(button("cancel", conchy_files::language::tr("Cancel", "Отмена"), false, cx, |this, cx| {
                             this.dialog_cancel(cx)
                         }))
                         .child(button(
                             "ok",
-                            "Подключить",
+                            conchy_files::language::tr("Connect", "Подключить"),
                             true,
                             cx,
                             |this, cx| this.dialog_confirm(cx),
                         )),
                 ),
-            Dialog::Connect { field, error } => card("Подключиться к серверу")
+            Dialog::Connect { field, error } => card(conchy_files::language::tr("Connect to server", "Подключиться к серверу"))
                 .child(
                     div()
                         .text_color(rgb(DIM))
@@ -547,12 +560,12 @@ impl FilesWindow {
                 })
                 .child(
                     buttons()
-                        .child(button("cancel", "Отмена", false, cx, |this, cx| {
+                        .child(button("cancel", conchy_files::language::tr("Cancel", "Отмена"), false, cx, |this, cx| {
                             this.dialog_cancel(cx)
                         }))
                         .child(button(
                             "ok",
-                            "Подключить",
+                            conchy_files::language::tr("Connect", "Подключить"),
                             true,
                             cx,
                             |this, cx| this.dialog_confirm(cx),
@@ -567,7 +580,7 @@ impl FilesWindow {
                 .child(
                     div()
                         .text_color(rgb(DIM))
-                        .child("Введите парольную фразу для зашифрованного тома LUKS:"),
+                        .child(conchy_files::language::tr("Enter the passphrase for this LUKS volume", "Введите парольную фразу для зашифрованного тома LUKS:")),
                 )
                 .child(field.render_masked())
                 .when_some(error.clone(), |d, e| {
@@ -575,12 +588,12 @@ impl FilesWindow {
                 })
                 .child(
                     buttons()
-                        .child(button("cancel", "Отмена", false, cx, |this, cx| {
+                        .child(button("cancel", conchy_files::language::tr("Cancel", "Отмена"), false, cx, |this, cx| {
                             this.dialog_cancel(cx)
                         }))
                         .child(button(
                             "ok",
-                            "Разблокировать",
+                            conchy_files::language::tr("Unlock", "Разблокировать"),
                             true,
                             cx,
                             |this, cx| this.dialog_confirm(cx),
@@ -618,7 +631,7 @@ impl FilesWindow {
                 card(title.clone())
                     .child(list)
                     .child(
-                        buttons().child(button("ok", "Закрыть", true, cx, |this, cx| {
+                        buttons().child(button("ok", conchy_files::language::tr("Close", "Закрыть"), true, cx, |this, cx| {
                             this.dialog_cancel(cx)
                         })),
                     )

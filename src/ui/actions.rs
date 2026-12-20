@@ -193,13 +193,20 @@ impl FilesWindow {
                 self.open_with_dialog(files, cx);
             }
             Cmd::OpenTerminal => self.open_terminal(cx),
-            Cmd::Cut | Cmd::Copy if trash => {
-                self.notice("Из корзины файлы можно только восстановить", cx)
-            }
+            Cmd::Cut | Cmd::Copy if trash => self.notice(
+                conchy_files::language::tr(
+                    "Restore files before moving them out of Trash",
+                    "Из корзины файлы можно только восстановить",
+                ),
+                cx,
+            ),
             Cmd::Cut | Cmd::Copy => {
                 let paths = self.target_paths();
                 if paths.is_empty() {
-                    return self.notice("Ничего не выделено", cx);
+                    return self.notice(
+                        conchy_files::language::tr("No selection", "Ничего не выделено"),
+                        cx,
+                    );
                 }
                 let mode = if cmd == Cmd::Cut {
                     Mode::Move
@@ -208,9 +215,9 @@ impl FilesWindow {
                 };
                 cx.write_to_clipboard(ClipboardItem::new_string(join_paths(&paths)));
                 let verb = if mode == Mode::Move {
-                    "Вырезано"
+                    conchy_files::language::tr("Cut", "Вырезано")
                 } else {
-                    "Скопировано"
+                    conchy_files::language::tr("Copied", "Скопировано")
                 };
                 self.notice(format!("{verb} в буфер: {}", count_label(&paths)), cx);
                 self.clipboard = Some(Clip { mode, paths });
@@ -229,14 +236,23 @@ impl FilesWindow {
                 };
                 match dest {
                     Some(d) => self.paste(d, cx),
-                    None => self.notice("Сюда вставить нельзя", cx),
+                    None => self.notice(
+                        conchy_files::language::tr("Cannot paste here", "Сюда вставить нельзя"),
+                        cx,
+                    ),
                 }
             }
             Cmd::Rename if trash => {}
             Cmd::Rename => {
                 let rows = self.selected_rows();
                 let [ix] = rows[..] else {
-                    return self.notice("Выделите один элемент, чтобы переименовать", cx);
+                    return self.notice(
+                        conchy_files::language::tr(
+                            "Select one item to rename",
+                            "Выделите один элемент, чтобы переименовать",
+                        ),
+                        cx,
+                    );
                 };
                 let e = &self.rows[ix].entry;
                 // Как в Thunar: выделено имя без расширения.
@@ -253,9 +269,9 @@ impl FilesWindow {
                 };
                 let is_dir = cmd == Cmd::NewFolder;
                 let default = if is_dir {
-                    "Новая папка"
+                    conchy_files::language::tr("New folder", "Новая папка")
                 } else {
-                    "Новый файл"
+                    conchy_files::language::tr("New file", "Новый файл")
                 };
                 let name = ops::next_new_name(&parent, default, is_dir);
                 let len = name.len();
@@ -271,7 +287,7 @@ impl FilesWindow {
                 let paths = self.target_paths();
                 if !paths.is_empty() {
                     self.run_job(
-                        "Перемещение в корзину",
+                        conchy_files::language::tr("Moving to Trash", "Перемещение в корзину"),
                         JobKind::Normal,
                         cx,
                         move |p, _| ops::trash_all(&paths, p),
@@ -285,10 +301,12 @@ impl FilesWindow {
                         let title = delete_title(items.len(), self.selected_name());
                         self.dialog = Some(Dialog::Confirm {
                             title,
-                            body:
-                                "Элементы будут удалены из корзины, восстановить их будет нельзя."
-                                    .into(),
-                            ok: "Удалить",
+                            body: conchy_files::language::tr(
+                                "The selected items will be permanently deleted.",
+                                "Элементы будут удалены из корзины, восстановить их будет нельзя.",
+                            )
+                            .into(),
+                            ok: conchy_files::language::tr("Delete", "Удалить"),
                             action: ConfirmAction::Erase(items),
                         });
                     }
@@ -298,9 +316,12 @@ impl FilesWindow {
                         let title = delete_title(paths.len(), self.selected_name());
                         self.dialog = Some(Dialog::Confirm {
                             title,
-                            body: "Элементы не попадут в корзину, восстановить их будет нельзя."
-                                .into(),
-                            ok: "Удалить",
+                            body: conchy_files::language::tr(
+                                "This action skips Trash and cannot be undone.",
+                                "Элементы не попадут в корзину, восстановить их будет нельзя.",
+                            )
+                            .into(),
+                            ok: conchy_files::language::tr("Delete", "Удалить"),
                             action: ConfirmAction::Delete(paths),
                         });
                     }
@@ -310,7 +331,7 @@ impl FilesWindow {
                 let items = self.trash_items(true);
                 if !items.is_empty() {
                     self.run_job(
-                        "Восстановление",
+                        conchy_files::language::tr("Restoring", "Восстановление"),
                         JobKind::NoUndo,
                         cx,
                         move |p, _| ops::restore_all(&items, p),
@@ -320,24 +341,37 @@ impl FilesWindow {
             Cmd::EmptyTrash => {
                 let items = self.trash_items(false);
                 if items.is_empty() {
-                    return self.notice("Корзина уже пуста", cx);
+                    return self.notice(
+                        conchy_files::language::tr("Trash is already empty", "Корзина уже пуста"),
+                        cx,
+                    );
                 }
                 self.dialog = Some(Dialog::Confirm {
-                    title: "Удалить всё из корзины?".into(),
+                    title: conchy_files::language::tr("Empty Trash?", "Удалить всё из корзины?")
+                        .into(),
                     body: format!(
                         "{} будут удалены насовсем.",
                         super::items_label(items.len() as u64)
                     ),
-                    ok: "Очистить корзину",
+                    ok: conchy_files::language::tr("Empty Trash", "Очистить корзину"),
                     action: ConfirmAction::Erase(items),
                 });
             }
             Cmd::Undo => {
                 if self.job.is_some() {
-                    return self.notice("Дождитесь окончания текущей операции", cx);
+                    return self.notice(
+                        conchy_files::language::tr(
+                            "Wait for the current operation to finish",
+                            "Дождитесь окончания текущей операции",
+                        ),
+                        cx,
+                    );
                 }
                 let Some(rec) = self.undo.pop() else {
-                    return self.notice("Нечего отменять", cx);
+                    return self.notice(
+                        conchy_files::language::tr("Nothing to undo", "Нечего отменять"),
+                        cx,
+                    );
                 };
                 let title = format!("Отмена: {}", rec.describe());
                 let r = rec.clone();
@@ -345,10 +379,19 @@ impl FilesWindow {
             }
             Cmd::Redo => {
                 if self.job.is_some() {
-                    return self.notice("Дождитесь окончания текущей операции", cx);
+                    return self.notice(
+                        conchy_files::language::tr(
+                            "Wait for the current operation to finish",
+                            "Дождитесь окончания текущей операции",
+                        ),
+                        cx,
+                    );
                 }
                 let Some(rec) = self.redo.pop() else {
-                    return self.notice("Нечего повторять", cx);
+                    return self.notice(
+                        conchy_files::language::tr("Nothing to redo", "Нечего повторять"),
+                        cx,
+                    );
                 };
                 let title = format!("Повтор: {}", rec.describe());
                 let r = rec.clone();
@@ -378,7 +421,10 @@ impl FilesWindow {
                 };
                 if !paths.is_empty() {
                     cx.write_to_clipboard(ClipboardItem::new_string(join_paths(&paths)));
-                    self.notice("Путь скопирован", cx);
+                    self.notice(
+                        conchy_files::language::tr("Path copied", "Путь скопирован"),
+                        cx,
+                    );
                 }
             }
             Cmd::ToggleHidden => self.toggle_hidden(cx),
@@ -450,7 +496,13 @@ impl FilesWindow {
                     match places::remove_bookmark(&p) {
                         Ok(()) => {
                             self.places = places::places();
-                            self.notice("Откреплено из боковой панели", cx);
+                            self.notice(
+                                conchy_files::language::tr(
+                                    "Unpinned from sidebar",
+                                    "Откреплено из боковой панели",
+                                ),
+                                cx,
+                            );
                         }
                         Err(e) => self.notice(format!("Не удалось открепить: {e}"), cx),
                     }
@@ -513,7 +565,13 @@ impl FilesWindow {
             match places::remove_bookmark(dir) {
                 Ok(()) => {
                     self.places = places::places();
-                    self.notice("Откреплено из боковой панели", cx);
+                    self.notice(
+                        conchy_files::language::tr(
+                            "Unpinned from sidebar",
+                            "Откреплено из боковой панели",
+                        ),
+                        cx,
+                    );
                 }
                 Err(e) => self.notice(format!("Не удалось открепить: {e}"), cx),
             }
@@ -521,7 +579,13 @@ impl FilesWindow {
             match places::add_bookmark(dir, None) {
                 Ok(()) => {
                     self.places = places::places();
-                    self.notice("Закреплено в боковой панели", cx);
+                    self.notice(
+                        conchy_files::language::tr(
+                            "Pinned to sidebar",
+                            "Закреплено в боковой панели",
+                        ),
+                        cx,
+                    );
                 }
                 Err(e) => self.notice(format!("Не удалось закрепить: {e}"), cx),
             }
@@ -540,28 +604,38 @@ impl FilesWindow {
         }
         self.menu_place = Some(path);
         let items = vec![
-            Some(MenuItem::new("Открыть", "", Cmd::BookmarkOpen, true)),
+            Some(MenuItem::new(
+                conchy_files::language::tr("Open", "Открыть"),
+                "",
+                Cmd::BookmarkOpen,
+                true,
+            )),
             None,
             Some(MenuItem::new(
-                "Переименовать…",
+                conchy_files::language::tr("Rename…", "Переименовать…"),
                 "",
                 Cmd::BookmarkRename,
                 true,
             )),
             Some(MenuItem::new(
-                "Переместить вверх",
+                conchy_files::language::tr("Move up", "Переместить вверх"),
                 "",
                 Cmd::BookmarkMoveUp,
                 true,
             )),
             Some(MenuItem::new(
-                "Переместить вниз",
+                conchy_files::language::tr("Move down", "Переместить вниз"),
                 "",
                 Cmd::BookmarkMoveDown,
                 true,
             )),
             None,
-            Some(MenuItem::new("Открепить", "", Cmd::BookmarkRemove, true)),
+            Some(MenuItem::new(
+                conchy_files::language::tr("Unpin", "Открепить"),
+                "",
+                Cmd::BookmarkRemove,
+                true,
+            )),
         ];
         self.menu = Some(Menu { pos, items });
         cx.notify();
@@ -646,13 +720,16 @@ impl FilesWindow {
             })
         });
         let Some(clip) = clip else {
-            return self.notice("Буфер обмена пуст", cx);
+            return self.notice(
+                conchy_files::language::tr("Clipboard is empty", "Буфер обмена пуст"),
+                cx,
+            );
         };
         let cut = clip.mode == Mode::Move;
         let title = if cut {
-            "Перемещение"
+            conchy_files::language::tr("Moving", "Перемещение")
         } else {
-            "Копирование"
+            conchy_files::language::tr("Copying", "Копирование")
         };
         self.run_job(title, JobKind::Paste { cut }, cx, move |p, a| {
             ops::transfer(clip.mode, &clip.paths, &dest, p, a)
@@ -676,7 +753,10 @@ impl FilesWindow {
                 Err(e) => self.notice(format!("Не удалось запустить {t}: {e}"), cx),
             },
             None => self.notice(
-                "Терминал не найден: укажите terminal.command в files.kdl",
+                conchy_files::language::tr(
+                    "Terminal not found. Configure terminal.command in files.kdl.",
+                    "Терминал не найден: укажите terminal.command в files.kdl",
+                ),
                 cx,
             ),
         }
@@ -724,12 +804,25 @@ impl FilesWindow {
         let single_dir = single && self.rows[rows[0]].entry.is_dir;
         let items = if self.in_trash() {
             vec![
-                Some(MenuItem::new("Восстановить", "", Cmd::Restore, true)),
+                Some(MenuItem::new(
+                    conchy_files::language::tr("Restore", "Восстановить"),
+                    "",
+                    Cmd::Restore,
+                    true,
+                )),
                 None,
-                Some(MenuItem::new("Удалить насовсем…", "Delete", Cmd::Delete, true).danger()),
+                Some(
+                    MenuItem::new(
+                        conchy_files::language::tr("Delete permanently…", "Удалить насовсем…"),
+                        "Delete",
+                        Cmd::Delete,
+                        true,
+                    )
+                    .danger(),
+                ),
                 None,
                 Some(MenuItem::new(
-                    "Копировать исходный путь",
+                    conchy_files::language::tr("Copy original path", "Копировать исходный путь"),
                     "",
                     Cmd::CopyPath,
                     true,
@@ -750,7 +843,7 @@ impl FilesWindow {
             };
             let open_label = match self.menu_apps.first() {
                 Some(app) => format!("Открыть в «{}»", app.name),
-                None => "Открыть".into(),
+                None => conchy_files::language::tr("Open", "Открыть").into(),
             };
             let mut items = vec![Some(MenuItem::new(open_label, "Enter", Cmd::Open, true))];
             for (i, app) in self.menu_apps.iter().enumerate().skip(1).take(2) {
@@ -763,7 +856,10 @@ impl FilesWindow {
             }
             if only_files {
                 items.push(Some(MenuItem::new(
-                    "Открыть с помощью другой программы…",
+                    conchy_files::language::tr(
+                        "Open with another application…",
+                        "Открыть с помощью другой программы…",
+                    ),
                     "",
                     Cmd::OpenWithDialog,
                     true,
@@ -777,14 +873,26 @@ impl FilesWindow {
             let single_dir_pinned =
                 single_dir && places::is_bookmarked(&self.rows[rows[0]].entry.path);
             items.extend(vec![
-                single_dir
-                    .then(|| MenuItem::new("Открыть терминал здесь", "", Cmd::OpenTerminal, true)),
+                single_dir.then(|| {
+                    MenuItem::new(
+                        conchy_files::language::tr("Open terminal here", "Открыть терминал здесь"),
+                        "",
+                        Cmd::OpenTerminal,
+                        true,
+                    )
+                }),
                 single_dir.then(|| {
                     MenuItem::new(
                         if single_dir_pinned {
-                            "Открепить из боковой панели"
+                            conchy_files::language::tr(
+                                "Unpin from sidebar",
+                                "Открепить из боковой панели",
+                            )
                         } else {
-                            "Закрепить в боковой панели"
+                            conchy_files::language::tr(
+                                "Pin to sidebar",
+                                "Закрепить в боковой панели",
+                            )
                         },
                         "",
                         Cmd::TogglePin,
@@ -792,8 +900,14 @@ impl FilesWindow {
                     )
                 }),
                 None,
-                single_archive
-                    .then(|| MenuItem::new("Распаковать сюда", "", Cmd::ExtractHere, true)),
+                single_archive.then(|| {
+                    MenuItem::new(
+                        conchy_files::language::tr("Extract here", "Распаковать сюда"),
+                        "",
+                        Cmd::ExtractHere,
+                        true,
+                    )
+                }),
                 archive_stem.map(|stem| {
                     MenuItem::new(
                         format!("Распаковать в «{stem}/»"),
@@ -803,30 +917,67 @@ impl FilesWindow {
                     )
                 }),
                 Some(MenuItem::new(
-                    "Сжать в архив…",
+                    conchy_files::language::tr("Compress to archive…", "Сжать в архив…"),
                     "",
                     Cmd::Compress,
                     !rows.is_empty(),
                 )),
                 None,
-                Some(MenuItem::new("Вырезать", "Ctrl+X", Cmd::Cut, true)),
-                Some(MenuItem::new("Копировать", "Ctrl+C", Cmd::Copy, true)),
-                single_dir
-                    .then(|| MenuItem::new("Вставить в папку", "", Cmd::PasteInto, can_paste)),
+                Some(MenuItem::new(
+                    conchy_files::language::tr("Cut", "Вырезать"),
+                    "Ctrl+X",
+                    Cmd::Cut,
+                    true,
+                )),
+                Some(MenuItem::new(
+                    conchy_files::language::tr("Copy", "Копировать"),
+                    "Ctrl+C",
+                    Cmd::Copy,
+                    true,
+                )),
+                single_dir.then(|| {
+                    MenuItem::new(
+                        conchy_files::language::tr("Paste into folder", "Вставить в папку"),
+                        "",
+                        Cmd::PasteInto,
+                        can_paste,
+                    )
+                }),
                 None,
-                Some(MenuItem::new("В корзину", "Delete", Cmd::Trash, true)),
+                Some(MenuItem::new(
+                    conchy_files::language::tr("Move to Trash", "В корзину"),
+                    "Delete",
+                    Cmd::Trash,
+                    true,
+                )),
                 Some(
-                    MenuItem::new("Удалить насовсем…", "Shift+Delete", Cmd::Delete, true).danger(),
+                    MenuItem::new(
+                        conchy_files::language::tr("Delete permanently…", "Удалить насовсем…"),
+                        "Shift+Delete",
+                        Cmd::Delete,
+                        true,
+                    )
+                    .danger(),
                 ),
                 None,
-                Some(MenuItem::new("Переименовать…", "F2", Cmd::Rename, single)),
-                Some(MenuItem::new("Копировать путь", "", Cmd::CopyPath, true)),
+                Some(MenuItem::new(
+                    conchy_files::language::tr("Rename…", "Переименовать…"),
+                    "F2",
+                    Cmd::Rename,
+                    single,
+                )),
+                Some(MenuItem::new(
+                    conchy_files::language::tr("Copy path", "Копировать путь"),
+                    "",
+                    Cmd::CopyPath,
+                    true,
+                )),
                 None,
                 Some(MenuItem::new(
                     if single_dir {
-                        "Анализ места"
+                        conchy_files::language::tr("Disk usage", "Анализ места")
                     } else {
-                        "Свойства"
+                        conchy_files::language::tr("Properties", "Свойства")
                     },
                     "Alt+Enter",
                     Cmd::ShowPanel,
@@ -870,7 +1021,7 @@ impl FilesWindow {
         let items = if self.in_trash() {
             vec![Some(
                 MenuItem::new(
-                    "Очистить корзину…",
+                    conchy_files::language::tr("Empty Trash…", "Очистить корзину…"),
                     "",
                     Cmd::EmptyTrash,
                     !self.rows.is_empty(),
@@ -886,68 +1037,81 @@ impl FilesWindow {
                 .map(|r| format!("Отменить {}", r.describe()));
             vec![
                 Some(MenuItem::new(
-                    "Создать папку…",
+                    conchy_files::language::tr("New folder…", "Создать папку…"),
                     "Ctrl+Shift+N",
                     Cmd::NewFolder,
                     true,
                 )),
                 Some(MenuItem::new(
-                    "Создать пустой файл…",
+                    conchy_files::language::tr("New empty file…", "Создать пустой файл…"),
                     "",
                     Cmd::NewFile,
                     true,
                 )),
                 None,
-                Some(MenuItem::new("Вставить", "Ctrl+V", Cmd::Paste, can_paste)),
+                Some(MenuItem::new(
+                    conchy_files::language::tr("Paste", "Вставить"),
+                    "Ctrl+V",
+                    Cmd::Paste,
+                    can_paste,
+                )),
                 None,
                 Some(MenuItem::new(
                     if cur_pinned {
-                        "Открепить из боковой панели"
+                        conchy_files::language::tr(
+                            "Unpin from sidebar",
+                            "Открепить из боковой панели",
+                        )
                     } else {
-                        "Закрепить в боковой панели"
+                        conchy_files::language::tr("Pin to sidebar", "Закрепить в боковой панели")
                     },
                     "Ctrl+D",
                     Cmd::TogglePin,
                     self.current_dir().is_some(),
                 )),
                 Some(MenuItem::new(
-                    "Открыть терминал здесь",
+                    conchy_files::language::tr("Open terminal here", "Открыть терминал здесь"),
                     "",
                     Cmd::OpenTerminal,
                     true,
                 )),
-                Some(MenuItem::new("Копировать путь", "", Cmd::CopyPath, true)),
+                Some(MenuItem::new(
+                    conchy_files::language::tr("Copy path", "Копировать путь"),
+                    "",
+                    Cmd::CopyPath,
+                    true,
+                )),
                 None,
                 Some(MenuItem::new(
-                    "Выделить всё",
+                    conchy_files::language::tr("Select all", "Выделить всё"),
                     "Ctrl+A",
                     Cmd::SelectAll,
                     !self.visible.is_empty(),
                 )),
                 None,
                 Some(MenuItem::new(
-                    "Вид: значки",
+                    conchy_files::language::tr("View as icons", "Вид: значки"),
                     "Ctrl+1",
                     Cmd::View(super::grid::ViewMode::Icons),
                     self.view_mode != super::grid::ViewMode::Icons,
                 )),
                 Some(MenuItem::new(
-                    "Вид: подробно",
+                    conchy_files::language::tr("Detailed view", "Вид: подробно"),
                     "Ctrl+2",
                     Cmd::View(super::grid::ViewMode::List),
                     self.view_mode != super::grid::ViewMode::List,
                 )),
                 Some(MenuItem::new(
-                    "Вид: компактный",
+                    conchy_files::language::tr("Compact view", "Вид: компактный"),
                     "Ctrl+3",
                     Cmd::View(super::grid::ViewMode::Compact),
                     self.view_mode != super::grid::ViewMode::Compact,
                 )),
                 Some(MenuItem::new(
                     if self.show_hidden {
-                        "Не показывать скрытые"
+                        conchy_files::language::tr("Hide hidden files", "Не показывать скрытые")
                     } else {
-                        "Показать скрытые"
+                        conchy_files::language::tr("Show hidden files", "Показать скрытые")
                     },
                     "Ctrl+H",
                     Cmd::ToggleHidden,
@@ -955,7 +1119,8 @@ impl FilesWindow {
                 )),
                 None,
                 Some(MenuItem::new(
-                    undo.clone().unwrap_or_else(|| "Отменить".into()),
+                    undo.clone()
+                        .unwrap_or_else(|| conchy_files::language::tr("Undo", "Отменить").into()),
                     "Ctrl+Z",
                     Cmd::Undo,
                     undo.is_some(),
@@ -964,7 +1129,7 @@ impl FilesWindow {
                     self.redo
                         .last()
                         .map(|r| format!("Повторить {}", r.describe()))
-                        .unwrap_or_else(|| "Повторить".into()),
+                        .unwrap_or_else(|| conchy_files::language::tr("Redo", "Повторить").into()),
                     "Ctrl+Shift+Z",
                     Cmd::Redo,
                     !self.redo.is_empty(),
@@ -972,9 +1137,9 @@ impl FilesWindow {
                 None,
                 Some(MenuItem::new(
                     if self.config.panel_visible {
-                        "Скрыть панель анализа"
+                        conchy_files::language::tr("Hide disk usage", "Скрыть панель анализа")
                     } else {
-                        "Анализ места"
+                        conchy_files::language::tr("Disk usage", "Анализ места")
                     },
                     "Ctrl+I",
                     Cmd::TogglePanel,
@@ -1041,7 +1206,13 @@ impl FilesWindow {
                 JobKind::Redo(rec) => self.redo.push(rec),
                 _ => {}
             }
-            return self.notice("Дождитесь окончания текущей операции", cx);
+            return self.notice(
+                conchy_files::language::tr(
+                    "Wait for the current operation to finish",
+                    "Дождитесь окончания текущей операции",
+                ),
+                cx,
+            );
         }
         let progress = Arc::new(JobProgress::default());
         let (tx, rx) = mpsc::channel();

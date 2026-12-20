@@ -303,20 +303,27 @@ fn extension_slice(name: &str) -> &str {
 
 /// Человекочитаемый размер: `1536` → `1.5 КБ`.
 pub fn human_size(bytes: u64) -> String {
-    const UNITS: [&str; 6] = ["Б", "КБ", "МБ", "ГБ", "ТБ", "ПБ"];
+    localized_size(bytes, crate::language::russian())
+}
+fn localized_size(bytes: u64, ru: bool) -> String {
+    let units = if ru {
+        ["Б", "КБ", "МБ", "ГБ", "ТБ", "ПБ"]
+    } else {
+        ["B", "KB", "MB", "GB", "TB", "PB"]
+    };
     if bytes < 1024 {
-        return format!("{bytes} Б");
+        return format!("{bytes} {}", units[0]);
     }
     let mut v = bytes as f64;
     let mut u = 0;
-    while v >= 1024.0 && u < UNITS.len() - 1 {
+    while v >= 1024.0 && u < units.len() - 1 {
         v /= 1024.0;
         u += 1;
     }
     if v >= 100.0 {
-        format!("{v:.0} {}", UNITS[u])
+        format!("{v:.0} {}", units[u])
     } else {
-        format!("{v:.1} {}", UNITS[u])
+        format!("{v:.1} {}", units[u])
     }
 }
 
@@ -423,8 +430,9 @@ mod tests {
         assert_eq!(&*extension("2024"), "");
         assert_eq!(&*extension("data.046"), "046");
         assert_eq!(&*extension("archive.tar.001"), "tar");
-        assert_eq!(human_size(512), "512 Б");
-        assert_eq!(human_size(1536), "1.5 КБ");
-        assert_eq!(human_size(250 * 1024 * 1024 * 1024), "250 ГБ");
+        assert_eq!(localized_size(1536, false), "1.5 KB");
+        assert_eq!(localized_size(512, true), "512 Б");
+        assert_eq!(localized_size(1536, true), "1.5 КБ");
+        assert_eq!(localized_size(250 * 1024 * 1024 * 1024, true), "250 ГБ");
     }
 }
