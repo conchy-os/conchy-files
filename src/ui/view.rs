@@ -100,7 +100,11 @@ impl FilesWindow {
             .px_2()
             .h(px(48.))
             .flex_shrink_0()
-            .bg(rgb(PANEL))
+            .bg(if self.glass {
+                gpui::rgba((PANEL << 8) | 0x54)
+            } else {
+                rgb(PANEL)
+            })
             .border_b_1()
             .border_color(rgb(BORDER))
             .child(
@@ -210,6 +214,33 @@ impl FilesWindow {
             })
             .child(
                 div()
+                    .id("glass")
+                    .size(px(28.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_md()
+                    .flex_shrink_0()
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgb(BORDER)))
+                    .tooltip(tooltip(if self.glass {
+                        "Отключить прозрачность"
+                    } else {
+                        "Включить прозрачность"
+                    }))
+                    .child(symbolic(
+                        "view-reveal-symbolic",
+                        "◐",
+                        rgb(if self.glass { ACCENT } else { TEXT }),
+                    ))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.glass = !this.glass;
+                        this.save_settings(vec![("theme.glass", this.glass.to_string())], cx);
+                        cx.notify();
+                    })),
+            )
+            .child(
+                div()
                     .id("panel")
                     .size(px(28.))
                     .flex()
@@ -249,7 +280,11 @@ impl FilesWindow {
             .px_2()
             .h(px(30.))
             .flex_shrink_0()
-            .bg(rgb(PANEL))
+            .bg(if self.glass {
+                gpui::rgba((PANEL << 8) | 0x54)
+            } else {
+                rgb(PANEL)
+            })
             .border_b_1()
             .border_color(rgb(BORDER))
             .overflow_hidden();
@@ -477,7 +512,11 @@ impl FilesWindow {
             .w(px(self.config.sidebar_width as f32))
             .flex_shrink_0()
             .overflow_y_scroll()
-            .bg(rgb(PANEL))
+            .bg(if self.glass {
+                gpui::rgba((PANEL << 8) | 0x54)
+            } else {
+                rgb(PANEL)
+            })
             .border_r_1()
             .border_color(rgb(BORDER))
             .pb_2()
@@ -886,7 +925,11 @@ impl FilesWindow {
             .justify_between()
             .gap_4()
             .flex_shrink_0()
-            .bg(rgb(PANEL))
+            .bg(if self.glass {
+                gpui::rgba((PANEL << 8) | 0x54)
+            } else {
+                rgb(PANEL)
+            })
             .border_t_1()
             .border_color(rgb(BORDER))
             .text_color(rgb(DIM))

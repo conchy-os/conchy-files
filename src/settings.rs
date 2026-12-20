@@ -58,6 +58,20 @@ impl Settings {
         parse_files_config(&doc).map_err(|e| format!("{e:#}"))
     }
 
+    pub fn glass(&self) -> bool {
+        self.store
+            .load_effective_document(CHANNEL)
+            .ok()
+            .is_some_and(|doc| {
+                matches!(
+                    doc.get("theme")
+                        .and_then(|n| n.children())
+                        .and_then(|d| d.get_arg("glass")),
+                    Some(kdl::KdlValue::Bool(true))
+                )
+            })
+    }
+
     /// Пользовательские действия из блока `actions` (см. [`crate::uca`]).
     pub fn actions(&self) -> Vec<crate::uca::CustomAction> {
         self.store
@@ -93,6 +107,18 @@ fn set_via_bus(key: &str, value: &str) -> zbus::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn glass_is_opt_in() {
+        let dir = std::env::temp_dir().join(format!("conchy-glass-{}", std::process::id()));
+        let settings = Settings::in_dir(dir.clone());
+        assert!(!settings.glass());
+        settings.set("theme.glass", "true").unwrap();
+        assert!(settings.glass());
+        settings.set("theme.glass", "false").unwrap();
+        assert!(!settings.glass());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn creates_reads_and_writes_own_channel() {
