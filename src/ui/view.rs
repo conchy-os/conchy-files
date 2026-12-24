@@ -21,10 +21,62 @@ use super::{
 // Размеры при шрифте 13 px; растут вместе с `theme.font-size` из files.kdl.
 const BASE_FONT: f32 = 13.0;
 const ROW_H: f32 = 32.0;
-const COL_SIZE: f32 = 96.0;
+/// Минимальная ширина колонки «Имя», чтобы названия файлов всегда оставались читаемыми.
+const COL_NAME_MIN: f32 = 220.0;
+const COL_SIZE: f32 = 88.0;
 const COL_SHARE: f32 = 112.0;
-const COL_TYPE: f32 = 180.0;
-const COL_DATE: f32 = 150.0;
+const COL_TYPE: f32 = 150.0;
+const COL_DATE: f32 = 136.0;
+
+/// Какие дополнительные колонки таблицы помещаются рядом с «Именем» при текущей ширине списка.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ListColumns {
+    size: bool,
+    share: bool,
+    kind: bool,
+    date: bool,
+}
+
+impl ListColumns {
+    /// Подбирает набор колонок по доступной ширине, гарантируя минимум `min_name` для имени.
+    /// Приоритет: «Размер» → «Изменён» → «Тип» → «% от папки» (если разрешён).
+    fn for_width(
+        list_width: f32,
+        min_name: f32,
+        size_w: f32,
+        share_w: f32,
+        kind_w: f32,
+        date_w: f32,
+        allow_share: bool,
+    ) -> Self {
+        let mut rem = list_width - min_name;
+        let size = if rem >= size_w {
+            rem -= size_w;
+            true
+        } else {
+            false
+        };
+        let date = if rem >= date_w {
+            rem -= date_w;
+            true
+        } else {
+            false
+        };
+        let kind = if rem >= kind_w {
+            rem -= kind_w;
+            true
+        } else {
+            false
+        };
+        let share = allow_share && rem >= share_w;
+        Self {
+            size,
+            share,
+            kind,
+            date,
+        }
+    }
+}
 
 /// Иконка из темы по пути или пустое место того же размера.
 pub(super) fn icon(path: Option<&PathBuf>, size: f32) -> AnyElement {
@@ -52,9 +104,24 @@ pub(super) fn symbolic(name: &str, fallback: &'static str, color: impl Into<Hsla
 }
 
 impl FilesWindow {
-    /// Колонка «% от папки» имеет смысл только в обычной папке.
+    /// Колонка «% от папки» имеет смысл только в обычной папке (не в пикере, поиске или корзине).
     fn show_share(&self) -> bool {
-        self.search.is_none() && !self.in_trash()
+        self.pick.is_none() && self.search.is_none() && !self.in_trash()
+    }
+
+    /// Адаптивный набор колонок списка под текущую ширину окна.
+    fn list_columns(&self, window: &gpui::Window) -> ListColumns {
+        let list_width =
+            (f32::from(window.viewport_size().width) - self.config.sidebar_width as f32).max(0.0);
+        ListColumns::for_width(
+            list_width,
+            self.scaled(COL_NAME_MIN),
+            self.scaled(COL_SIZE),
+            self.scaled(COL_SHARE),
+            self.scaled(COL_TYPE),
+            self.scaled(COL_DATE),
+            self.show_share(),
+        )
     }
 
     /// Доля элемента в текущей папке. Итог папки — из анализа места, если он есть,
@@ -541,6 +608,7 @@ impl FilesWindow {
     ) -> impl IntoElement {
         let grid = self.view_mode != super::grid::ViewMode::List;
         let trash = self.in_trash();
+        let cols = self.list_columns(window);
         let header_cell = |id: &'static str,
                            label: &'static str,
                            key: SortKey,
@@ -559,6 +627,7 @@ impl FilesWindow {
                 .h_full()
                 .px_2()
                 .cursor_pointer()
+                .overflow_hidden()
                 .whitespace_nowrap()
                 .hover(|s| s.bg(rgb(BORDER)))
                 .when(right, |d| d.justify_end())
@@ -584,15 +653,17 @@ impl FilesWindow {
                 false,
                 cx,
             ))
-            .child(header_cell(
-                "h-size",
-                conchy_files::language::tr("Size", "Размер"),
-                SortKey::Size,
-                Some(self.scaled(COL_SIZE)),
-                true,
-                cx,
-            ))
-            .when(self.show_share(), |d| {
+            .when(cols.size, |d| {
+                d.child(header_cell(
+                    "h-size",
+                    conchy_files::language::tr("Size", "Размер"),
+                    SortKey::Size,
+                    Some(self.scaled(COL_SIZE)),
+                    true,
+                    cx,
+                ))
+            })
+            .when(cols.share, |d| {
                 d.child(header_cell(
                     "h-share",
                     conchy_files::language::tr("% of folder", "% от папки"),
@@ -602,32 +673,36 @@ impl FilesWindow {
                     cx,
                 ))
             })
-            .child(header_cell(
-                "h-type",
-                if trash {
-                    conchy_files::language::tr("Original location", "Исходное место")
-                } else if self.search.is_some() {
-                    conchy_files::language::tr("Location", "Где")
-                } else {
-                    conchy_files::language::tr("Type", "Тип")
-                },
-                SortKey::Type,
-                Some(self.scaled(COL_TYPE)),
-                false,
-                cx,
-            ))
-            .child(header_cell(
-                "h-date",
-                if trash {
-                    conchy_files::language::tr("Deleted", "Удалён")
-                } else {
-                    conchy_files::language::tr("Modified", "Изменён")
-                },
-                SortKey::Modified,
-                Some(self.scaled(COL_DATE)),
-                false,
-                cx,
-            ));
+            .when(cols.kind, |d| {
+                d.child(header_cell(
+                    "h-type",
+                    if trash {
+                        conchy_files::language::tr("Original location", "Исходное место")
+                    } else if self.search.is_some() {
+                        conchy_files::language::tr("Location", "Где")
+                    } else {
+                        conchy_files::language::tr("Type", "Тип")
+                    },
+                    SortKey::Type,
+                    Some(self.scaled(COL_TYPE)),
+                    false,
+                    cx,
+                ))
+            })
+            .when(cols.date, |d| {
+                d.child(header_cell(
+                    "h-date",
+                    if trash {
+                        conchy_files::language::tr("Deleted", "Удалён")
+                    } else {
+                        conchy_files::language::tr("Modified", "Изменён")
+                    },
+                    SortKey::Modified,
+                    Some(self.scaled(COL_DATE)),
+                    false,
+                    cx,
+                ))
+            });
 
         let body: AnyElement = if let Some(err) = &self.load_error {
             placeholder(err.clone())
@@ -658,14 +733,16 @@ impl FilesWindow {
             uniform_list(
                 "files",
                 self.visible.len(),
-                cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
+                cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
                     let cut: Vec<&Path> = this
                         .clipboard
                         .as_ref()
                         .filter(|c| c.mode == Mode::Move)
                         .map(|c| c.paths.iter().map(PathBuf::as_path).collect())
                         .unwrap_or_default();
-                    range.map(|pos| this.render_row(pos, &cut, cx)).collect()
+                    range
+                        .map(|pos| this.render_row(pos, &cut, cols, cx))
+                        .collect()
                 }),
             )
             .track_scroll(self.list_scroll.clone())
@@ -706,7 +783,13 @@ impl FilesWindow {
             .child(div().flex_1().min_h_0().child(body))
     }
 
-    fn render_row(&self, pos: usize, cut: &[&Path], cx: &mut Context<Self>) -> AnyElement {
+    fn render_row(
+        &self,
+        pos: usize,
+        cut: &[&Path],
+        cols: ListColumns,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let row = &self.rows[self.visible[pos]];
         let e = &row.entry;
         let selected = self.selected.contains(&e.path);
@@ -784,29 +867,35 @@ impl FilesWindow {
                             .child(e.name.clone()),
                     ),
             )
-            .child(
-                cell(self.scaled(COL_SIZE))
-                    .justify_end()
-                    .text_color(rgb(DIM))
-                    .child(row.size.clone()),
-            )
-            .when(self.show_share(), |d| {
+            .when(cols.size, |d| {
+                d.child(
+                    cell(self.scaled(COL_SIZE))
+                        .justify_end()
+                        .text_color(rgb(DIM))
+                        .child(row.size.clone()),
+                )
+            })
+            .when(cols.share, |d| {
                 let share = self.share_of(e);
                 d.child(
                     cell(self.scaled(COL_SHARE))
                         .child(share_bar(share, self.scaled(COL_SHARE) - 16.0)),
                 )
             })
-            .child(
-                cell(self.scaled(COL_TYPE))
-                    .text_color(rgb(DIM))
-                    .child(row.kind.clone()),
-            )
-            .child(
-                cell(self.scaled(COL_DATE))
-                    .text_color(rgb(DIM))
-                    .child(row.date.clone()),
-            )
+            .when(cols.kind, |d| {
+                d.child(
+                    cell(self.scaled(COL_TYPE))
+                        .text_color(rgb(DIM))
+                        .child(row.kind.clone()),
+                )
+            })
+            .when(cols.date, |d| {
+                d.child(
+                    cell(self.scaled(COL_DATE))
+                        .text_color(rgb(DIM))
+                        .child(row.date.clone()),
+                )
+            })
             .into_any_element()
     }
 
@@ -1142,4 +1231,87 @@ fn placeholder(text: String) -> AnyElement {
         .text_color(rgb(DIM))
         .child(text)
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cols(list_width: f32, allow_share: bool) -> ListColumns {
+        ListColumns::for_width(
+            list_width,
+            COL_NAME_MIN,
+            COL_SIZE,
+            COL_SHARE,
+            COL_TYPE,
+            COL_DATE,
+            allow_share,
+        )
+    }
+
+    #[test]
+    fn wide_manager_shows_all_columns() {
+        assert_eq!(
+            cols(890.0, true),
+            ListColumns {
+                size: true,
+                share: true,
+                kind: true,
+                date: true,
+            },
+            "в широком окне файлового менеджера видны все колонки"
+        );
+    }
+
+    #[test]
+    fn picker_hides_share_column_even_when_wide() {
+        assert_eq!(
+            cols(890.0, false),
+            ListColumns {
+                size: true,
+                share: false,
+                kind: true,
+                date: true,
+            },
+            "в режиме пикера колонка «% от папки» всегда скрыта"
+        );
+    }
+
+    #[test]
+    fn narrow_picker_drops_type_before_squeezing_name() {
+        assert_eq!(
+            cols(570.0, false),
+            ListColumns {
+                size: true,
+                share: false,
+                kind: false,
+                date: true,
+            },
+            "при ширине списка 570 px скрывается «Тип», оставляя место для имени, размера и даты"
+        );
+    }
+
+    #[test]
+    fn very_narrow_window_keeps_only_name_and_size_then_only_name() {
+        assert_eq!(
+            cols(350.0, true),
+            ListColumns {
+                size: true,
+                share: false,
+                kind: false,
+                date: false,
+            },
+            "в узком окне остаются только «Имя» и «Размер»"
+        );
+        assert_eq!(
+            cols(210.0, true),
+            ListColumns {
+                size: false,
+                share: false,
+                kind: false,
+                date: false,
+            },
+            "в сверх-узком окне остаётся только «Имя»"
+        );
+    }
 }
