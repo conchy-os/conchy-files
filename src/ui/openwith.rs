@@ -1,6 +1,5 @@
 //! Открытие файлов программой по умолчанию и диалог «Открыть с помощью».
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -79,7 +78,7 @@ impl FilesWindow {
         .detach();
     }
 
-    /// Открывает файлы программами по умолчанию, по одной на группу одного типа.
+    /// Открывает файлы программами по умолчанию: один запуск на программу, даже если типы разные.
     /// Для типа без программы — диалог выбора, как в Thunar.
     pub(super) fn open_files(&mut self, files: Vec<PathBuf>, cx: &mut Context<Self>) {
         let Some(idx) = self.apps.clone() else {
@@ -93,18 +92,19 @@ impl FilesWindow {
             }
             return;
         };
-        let mut groups: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
-        for f in files {
-            groups.entry(self.mime_of(&f)).or_default().push(f);
+        let files = files.into_iter().map(|f| {
+            let mime = self.mime_of(&f);
+            (f, mime)
+        });
+        let plan = apps::plan_open(files.collect(), |mime| {
+            idx.for_mime(mime).into_iter().next()
+        });
+        for (app, files) in &plan.launches {
+            self.launch(app, files, cx);
         }
-        for (mime, files) in groups {
-            match idx.for_mime(&mime).into_iter().next() {
-                Some(app) => self.launch(&app, &files, cx),
-                None => {
-                    self.open_with_dialog(files, cx);
-                    return;
-                }
-            }
+        // Диалог один на окно, поэтому спрашиваем про первый тип без программы.
+        if let Some((_, files)) = plan.unknown.into_iter().next() {
+            self.open_with_dialog(files, cx);
         }
     }
 

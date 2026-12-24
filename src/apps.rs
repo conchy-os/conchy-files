@@ -314,6 +314,41 @@ fn with_default(text: &str, mime: &str, app_id: &str) -> String {
     out.join("\n") + "\n"
 }
 
+/// Что запустить для выделенных файлов.
+#[derive(Debug, Default)]
+pub struct OpenPlan {
+    /// Программа и её файлы. Файлы разных типов с одной программой идут одним запуском.
+    pub launches: Vec<(App, Vec<PathBuf>)>,
+    /// Файлы без программы, по типам: программу для каждого типа выбирает пользователь.
+    pub unknown: Vec<(String, Vec<PathBuf>)>,
+}
+
+/// Раскладывает файлы (путь и MIME-тип) по программам, сохраняя порядок выделения.
+pub fn plan_open(
+    files: Vec<(PathBuf, String)>,
+    mut default_app: impl FnMut(&str) -> Option<App>,
+) -> OpenPlan {
+    let mut plan = OpenPlan::default();
+    // У выделенных файлов типов мало, а поиск программы перебирает все установленные.
+    let mut known: HashMap<String, Option<App>> = HashMap::new();
+    for (path, mime) in files {
+        let app = known
+            .entry(mime.clone())
+            .or_insert_with(|| default_app(&mime));
+        match app {
+            Some(app) => match plan.launches.iter_mut().find(|(a, _)| a.id == app.id) {
+                Some((_, files)) => files.push(path),
+                None => plan.launches.push((app.clone(), vec![path])),
+            },
+            None => match plan.unknown.iter_mut().find(|(m, _)| *m == mime) {
+                Some((_, files)) => files.push(path),
+                None => plan.unknown.push((mime, vec![path])),
+            },
+        }
+    }
+    plan
+}
+
 /// Разбирает `Exec` по правилам спецификации (кавычки, экранирование) и подставляет
 /// коды полей. Возвращает команды: при `%f`/`%u` — по одной на файл.
 pub fn expand_exec(app: &App, files: &[PathBuf]) -> Vec<Vec<String>> {
@@ -632,5 +667,100 @@ mod tests {
                 "{mime} должен наследовать обработчики text/plain"
             );
         }
+    }
+
+    fn plan(files: &[(&str, &str)]) -> OpenPlan {
+        let app = |id: &str, exec: &str| App {
+            id: id.into(),
+            name: id.into(),
+            exec: exec.into(),
+            icon: String::new(),
+            terminal: false,
+            mime_types: Vec::new(),
+            path: PathBuf::new(),
+        };
+        let files = files
+            .iter()
+            .map(|(p, m)| (PathBuf::from(p), m.to_string()))
+            .collect();
+        plan_open(files, |mime| match mime {
+            "image/png" | "image/jpeg" | "image/avif" => Some(app("view", "view %F")),
+            "text/plain" => Some(app("edit", "edit %f")),
+            _ => None,
+        })
+    }
+
+    fn launches(plan: &OpenPlan) -> Vec<(&str, Vec<&str>)> {
+        plan.launches
+            .iter()
+            .map(|(a, f)| {
+                (
+                    a.id.as_str(),
+                    f.iter().map(|p| p.to_str().unwrap()).collect(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn one_app_gets_files_of_all_its_types_in_order() {
+        let p = plan(&[
+            ("/b.png", "image/png"),
+            ("/a.jpg", "image/jpeg"),
+            ("/c.avif", "image/avif"),
+            ("/d.jpg", "image/jpeg"),
+        ]);
+        assert_eq!(
+            launches(&p),
+            [("view", vec!["/b.png", "/a.jpg", "/c.avif", "/d.jpg"])]
+        );
+        assert!(p.unknown.is_empty());
+        let (app, files) = &p.launches[0];
+        assert_eq!(expand_exec(app, files).len(), 1, "один запуск на всех");
+    }
+
+    #[test]
+    fn different_apps_get_only_their_files() {
+        let p = plan(&[
+            ("/a.jpg", "image/jpeg"),
+            ("/n.txt", "text/plain"),
+            ("/b.png", "image/png"),
+            ("/m.txt", "text/plain"),
+        ]);
+        assert_eq!(
+            launches(&p),
+            [
+                ("view", vec!["/a.jpg", "/b.png"]),
+                ("edit", vec!["/n.txt", "/m.txt"])
+            ]
+        );
+        let (app, files) = &p.launches[1];
+        assert_eq!(
+            expand_exec(app, files),
+            [["edit", "/n.txt"], ["edit", "/m.txt"]],
+            "программа с %f по-прежнему запускается на каждый файл"
+        );
+    }
+
+    #[test]
+    fn files_without_an_app_are_kept_by_type() {
+        let p = plan(&[
+            ("/x.foo", "application/x-foo"),
+            ("/a.jpg", "image/jpeg"),
+            ("/y.bar", "application/x-bar"),
+            ("/z.foo", "application/x-foo"),
+        ]);
+        assert_eq!(launches(&p), [("view", vec!["/a.jpg"])]);
+        let path = PathBuf::from;
+        assert_eq!(
+            p.unknown,
+            [
+                (
+                    "application/x-foo".into(),
+                    vec![path("/x.foo"), path("/z.foo")]
+                ),
+                ("application/x-bar".into(), vec![path("/y.bar")]),
+            ]
+        );
     }
 }
