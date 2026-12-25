@@ -228,6 +228,8 @@ pub struct FilesWindow {
 
     /// Выделение по путям: переживает перечитывание папки.
     selected: HashSet<PathBuf>,
+    deferred_click: Option<PathBuf>,
+    marquee: Option<view::Marquee>,
     cursor: Option<PathBuf>,
     anchor: Option<PathBuf>,
     list_scroll: UniformListScrollHandle,
@@ -272,7 +274,7 @@ pub struct FilesWindow {
     _config_watch: Option<watch::Watch>,
     panel: panel::PanelState,
 
-    clipboard: Option<Clip>,
+    clipboard: Option<Arc<Clip>>,
     undo: Vec<conchy_files::ops::Record>,
     redo: Vec<conchy_files::ops::Record>,
     job: Option<Job>,
@@ -294,6 +296,7 @@ impl FilesWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        dnd::init(window, cx);
         let focus = cx.focus_handle();
         focus.focus(window);
         icons::set_theme(config.icon_theme.as_deref());
@@ -334,6 +337,8 @@ impl FilesWindow {
             space: None,
             location_dev: None,
             selected: HashSet::new(),
+            deferred_click: None,
+            marquee: None,
             cursor: None,
             anchor: None,
             list_scroll: UniformListScrollHandle::new(),
@@ -727,6 +732,7 @@ impl FilesWindow {
         {
             select.push(child.to_path_buf());
         }
+        self.marquee = None;
         self.location = target;
         self.location_dev = None;
         self.sync_active_tab();
@@ -1192,6 +1198,7 @@ impl FilesWindow {
     }
 
     fn escape(&mut self, _: &Escape, _: &mut Window, cx: &mut Context<Self>) {
+        self.marquee = None;
         if self.menu.take().is_none() {
             if self.search.is_none() && self.job.is_none() && self.pick_escape(cx) {
                 return;
@@ -1526,7 +1533,26 @@ impl Render for FilesWindow {
             .on_action(cx.listener(|this, _: &ShowPanel, _, cx| this.show_panel(cx)))
             .on_action(cx.listener(|this, _: &StartSearch, _, cx| this.start_search(cx)))
             .on_action(cx.listener(|this, _: &Redo, _, cx| this.run_cmd(actions::Cmd::Redo, cx)))
+            .on_drag_move(dnd::drag_move)
+            .on_modifiers_changed(dnd::modifiers_changed)
+            .capture_any_mouse_up(cx.listener(|this, ev: &gpui::MouseUpEvent, _, cx| {
+                if ev.button == MouseButton::Left && this.marquee.take().is_some() {
+                    cx.notify();
+                }
+            }))
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    if this.marquee.take().is_some() {
+                        cx.notify();
+                    }
+                }),
+            )
             .on_mouse_move(cx.listener(|this, ev: &gpui::MouseMoveEvent, window, cx| {
+                dnd::pump(cx);
+                if this.marquee.is_some() {
+                    this.update_marquee(ev, cx);
+                }
                 if let Some((y0, h0)) = this.panel.drag {
                     let max = (f32::from(window.viewport_size().height) - 180.0).max(140.0);
                     let h = (h0 + y0 - f32::from(ev.position.y)).clamp(120.0, max);

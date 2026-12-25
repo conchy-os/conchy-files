@@ -6,11 +6,10 @@ use std::path::{Path, PathBuf};
 
 use conchy_files::{icons, mime, thumbs};
 use gpui::{
-    AnyElement, Context, MouseButton, MouseDownEvent, ObjectFit, Window, div, hsla, img,
-    prelude::*, px, rgb, uniform_list,
+    AnyElement, Context, ObjectFit, Window, div, hsla, img, prelude::*, px, rgb, uniform_list,
 };
 
-use super::dnd::{DragPreview, DraggedFiles, drop_target};
+use super::dnd::drop_target;
 use super::{DANGER, FilesWindow, SEL_BG};
 use conchy_files::places::Target;
 
@@ -66,7 +65,7 @@ impl FilesWindow {
     }
 
     /// Размер плитки (ширина, высота) для текущего вида.
-    fn tile(&self) -> (f32, f32) {
+    pub(super) fn tile(&self) -> (f32, f32) {
         let k = self.config.font_size / 13.0;
         match self.view_mode {
             ViewMode::Icons => ((184.0 * k).round(), (154.0 * k).round()),
@@ -218,11 +217,6 @@ impl FilesWindow {
                 None => div().size(px(16.)).into_any_element(),
             }
         };
-        let dragged = if selected {
-            self.target_paths()
-        } else {
-            vec![path.clone()]
-        };
         let drop_dir = (is_dir && !in_trash).then(|| path.clone());
         let label = div()
             .overflow_hidden()
@@ -231,8 +225,7 @@ impl FilesWindow {
             .when(!icons_view, |d| d.whitespace_nowrap().flex_1().min_w_0())
             .when(broken, |d| d.text_color(rgb(DANGER)))
             .child(name);
-        div()
-            .id(("tile", pos))
+        super::dnd::file_item(div().id(("tile", pos)), pos, &path, in_trash, cx)
             .w(px(w))
             .h(px(h))
             .p_1()
@@ -250,36 +243,7 @@ impl FilesWindow {
             .when(selected, |d| d.bg(rgb(SEL_BG)))
             .when(!selected, |d| d.hover(|s| s.bg(hsla(0.0, 0.0, 1.0, 0.04))))
             .when(cut || hidden, |d| d.opacity(0.5))
-            .when(!in_trash, |d| {
-                d.on_drag(DraggedFiles { paths: dragged }, |d, _, _, cx| {
-                    cx.new(|_| DragPreview::new(d))
-                })
-            })
             .when_some(drop_dir, |d, dir| drop_target(d, Target::Dir(dir), cx))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
-                    cx.stop_propagation();
-                    if ev.click_count >= 2 && !ev.modifiers.control && !ev.modifiers.shift {
-                        let ix = this.visible[pos];
-                        this.open_row(ix, cx);
-                    } else {
-                        this.click_row(pos, ev.modifiers);
-                    }
-                    cx.notify();
-                }),
-            )
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
-                    cx.stop_propagation();
-                    let p = this.rows[this.visible[pos]].entry.path.clone();
-                    if !this.selected.contains(&p) {
-                        this.click_row(pos, Default::default());
-                    }
-                    this.open_item_menu(ev.position, cx);
-                }),
-            )
             .child(picture)
             .child(label)
             .into_any_element()

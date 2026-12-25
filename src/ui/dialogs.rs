@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 
 use conchy_files::ops::{self, Answer, Resolution};
+use conchy_files::{archive, language::tr, model::human_size};
 use gpui::{
     AnyElement, ClickEvent, Context, Div, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point,
     Stateful, Window, div, hsla, prelude::*, px, rgb,
@@ -16,6 +17,11 @@ use conchy_files::trash::TrashedItem;
 use super::{ACCENT, BG, BORDER, DANGER, DIM, FilesWindow, PANEL, SEL_BG, TEXT};
 
 pub(super) enum Dialog {
+    Archive {
+        src: PathBuf,
+        entries: Option<Vec<archive::Entry>>,
+        truncated: bool,
+    },
     /// Ввод имени: переименование или создание.
     Name {
         purpose: NamePurpose,
@@ -202,10 +208,8 @@ impl FilesWindow {
                 let err = ops::validate_name(&name)
                     .err()
                     .or_else(|| {
-                        (!conchy_files::archive::is_archive(&target)).then(|| {
-                            "Укажите расширение: .tar.gz, .zip, .tar.zst, .tar.xz, .tar.bz2 или .7z"
-                                .to_string()
-                        })
+                        (!conchy_files::archive::is_archive(&target))
+                            .then(|| "Выберите формат архива".to_string())
                     })
                     .or_else(|| {
                         std::fs::symlink_metadata(&target)
@@ -337,6 +341,12 @@ impl FilesWindow {
             }) => {
                 self.unlock_luks(object_path, label, field.text, cx);
             }
+            Some(Dialog::Archive { src, .. }) => {
+                if let Some(parent) = src.parent() {
+                    let dest = parent.join(archive::archive_stem(&src));
+                    self.extract_archive_bg(src, dest, cx);
+                }
+            }
             Some(Dialog::Errors { .. }) | None => {}
         }
         cx.notify();
@@ -379,13 +389,16 @@ impl FilesWindow {
                     ),
                     NamePurpose::Compress { .. } => (
                         conchy_files::language::tr("Compress to archive", "Сжать в архив").to_string(),
-                        conchy_files::language::tr("Archive name (.tar.gz, .zip, .tar.zst, .7z)", "Имя архива (.tar.gz, .zip, .tar.zst, .7z):"),
+                        tr("Archive name", "Имя архива"),
                         conchy_files::language::tr("Compress", "Сжать"),
                     ),
                 };
                 card(title)
                     .child(div().text_color(rgb(DIM)).child(hint))
                     .child(field.render())
+                    .when(matches!(purpose, NamePurpose::Compress { .. }), |d| {
+                        d.child(archive_formats(field, cx))
+                    })
                     .when_some(error.clone(), |d, e| {
                         d.child(div().text_color(rgb(DANGER)).child(e))
                     })
@@ -599,6 +612,9 @@ impl FilesWindow {
                             |this, cx| this.dialog_confirm(cx),
                         )),
                 ),
+            Dialog::Archive { src, entries, truncated } => {
+                archive_card(src, entries.as_deref(), *truncated, cx)
+            }
             Dialog::Errors { title, errors } => {
                 const SHOW: usize = 50;
                 let mut list = div()
@@ -813,4 +829,104 @@ fn button(
         })
         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| f(this, cx)))
         .child(label.to_string())
+}
+
+fn archive_formats(field: &TextField, cx: &mut Context<FilesWindow>) -> Div {
+    let mut formats = div().flex().flex_wrap().gap_1();
+    for ext in ["tar.zst", "zip", "tar.gz", "7z", "tar", "tar.xz", "tar.bz2"] {
+        let active = field
+            .text
+            .to_ascii_lowercase()
+            .ends_with(&format!(".{ext}"));
+        formats = formats.child(
+            button(ext, ext, active, cx, move |this, cx| {
+                if let Some(Dialog::Name { field, error, .. }) = &mut this.dialog {
+                    let name = field.text.trim();
+                    let path = std::path::Path::new(name);
+                    let base = if archive::is_archive(path) {
+                        archive::archive_stem(path)
+                    } else {
+                        name.to_owned()
+                    };
+                    *field = TextField::new(format!("{base}.{ext}"), 0..base.len());
+                    *error = None;
+                    cx.notify();
+                }
+            })
+            .px_2(),
+        );
+    }
+
+    formats
+}
+
+fn archive_card(
+    src: &std::path::Path,
+    entries: Option<&[archive::Entry]>,
+    truncated: bool,
+    cx: &mut Context<FilesWindow>,
+) -> Div {
+    let mut list = div()
+        .id("archive-list")
+        .flex()
+        .flex_col()
+        .gap_1()
+        .max_h(px(280.))
+        .overflow_y_scroll();
+    if let Some(entries) = entries {
+        for entry in entries {
+            let size = if entry.is_dir {
+                tr("Folder", "Папка").to_owned()
+            } else {
+                human_size(entry.size)
+            };
+            list = list.child(
+                div()
+                    .flex()
+                    .flex_shrink_0()
+                    .justify_between()
+                    .gap_2()
+                    .child(div().truncate().child(entry.name.clone()))
+                    .child(div().flex_shrink_0().text_color(rgb(DIM)).child(size)),
+            );
+        }
+        if entries.is_empty() {
+            list = list.child(tr("Empty archive", "Пустой архив"));
+        }
+        if truncated {
+            list = list.child(
+                div()
+                    .text_color(rgb(DIM))
+                    .child(tr("Preview limit reached", "Показано начало архива")),
+            );
+        }
+    } else {
+        list = list.child(tr("Reading archive…", "Чтение архива…"));
+    }
+    let folder = archive::archive_stem(src);
+    card(ops::display_name(src))
+        .child(list)
+        .child(
+            div()
+                .truncate()
+                .text_color(rgb(DIM))
+                .child(format!("{} {folder}/", tr("Extract to", "Распаковать в"))),
+        )
+        .child(
+            buttons()
+                .child(button(
+                    "cancel",
+                    tr("Close", "Закрыть"),
+                    false,
+                    cx,
+                    |this, cx| this.dialog_cancel(cx),
+                ))
+                .child(button(
+                    "ok",
+                    tr("Extract", "Распаковать"),
+                    true,
+                    cx,
+                    |this, cx| this.dialog_confirm(cx),
+                )),
+        )
 }

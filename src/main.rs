@@ -1,3 +1,4 @@
+mod file_clipboard;
 mod ui;
 
 use std::borrow::Cow;
@@ -54,6 +55,13 @@ const HELP: &str = "conchy-files — файловый менеджер Conchy OS
 Настройки: ~/.config/conchy/files.kdl";
 
 fn main() {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(file_clipboard::SERVE)) {
+        if let Err(e) = file_clipboard::serve() {
+            eprintln!("conchy-files: {e:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let mut service = false;
     let mut resident = false;
     let mut reqs = Vec::new();

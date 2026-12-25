@@ -81,6 +81,11 @@ impl FilesWindow {
     /// Открывает файлы программами по умолчанию: один запуск на программу, даже если типы разные.
     /// Для типа без программы — диалог выбора, как в Thunar.
     pub(super) fn open_files(&mut self, files: Vec<PathBuf>, cx: &mut Context<Self>) {
+        if let [path] = files.as_slice()
+            && conchy_files::archive::is_archive(path)
+        {
+            return self.preview_archive(path.clone(), cx);
+        }
         let Some(idx) = self.apps.clone() else {
             // Список программ ещё читается — пусть решит xdg-open.
             for f in files {

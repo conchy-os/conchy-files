@@ -1,6 +1,7 @@
 //! Отрисовка частей окна: панель инструментов с путём, боковая панель,
 //! список (вид «Подробно») и строка состояния.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use conchy_files::dir::SortKey;
@@ -9,14 +10,88 @@ use conchy_files::model::human_size;
 use conchy_files::ops::Mode;
 use conchy_files::places::{self, Target};
 use gpui::{
-    AnyElement, ClickEvent, Context, Hsla, MouseButton, MouseDownEvent, SharedString, div, hsla,
-    img, prelude::*, px, rgb, svg, uniform_list,
+    AnyElement, ClickEvent, Context, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels,
+    Point, SharedString, div, hsla, img, prelude::*, px, rgb, svg, uniform_list,
 };
 
 use super::{
     ACCENT, BORDER, DIM, FilesWindow, GoBack, GoForward, GoHome, GoUp, PANEL, SEL_BG, TEXT,
     items_label,
 };
+
+/// Координаты в содержимом списка, с учётом прокрутки.
+pub(super) struct Marquee {
+    from: Point<Pixels>,
+    to: Point<Pixels>,
+    initial: HashSet<PathBuf>,
+    toggle: bool,
+}
+
+fn marquee_span(a: Pixels, b: Pixels, step: f32, limit: usize) -> std::ops::Range<usize> {
+    let index = |p: Pixels| (f32::from(p) / step).floor() as usize;
+    index(a.min(b)).min(limit)..(index(a.max(b)) + 1).min(limit)
+}
+
+impl FilesWindow {
+    fn start_marquee(&mut self, ev: &MouseDownEvent, _: &mut gpui::Window, cx: &mut Context<Self>) {
+        self.menu = None;
+        self.location_edit = None;
+        if !ev.modifiers.control && !ev.modifiers.shift {
+            self.selected.clear();
+        }
+        if !self.pick_single_only() && !self.visible.is_empty() {
+            let scroll = &self.list_scroll.0.borrow().base_handle;
+            let from = ev.position - scroll.bounds().origin - scroll.offset();
+            self.marquee = Some(Marquee {
+                from,
+                to: from,
+                initial: self.selected.clone(),
+                toggle: ev.modifiers.control,
+            });
+        }
+        cx.notify();
+    }
+
+    pub(super) fn update_marquee(&mut self, ev: &MouseMoveEvent, cx: &mut Context<Self>) {
+        if ev.pressed_button != Some(MouseButton::Left) {
+            self.marquee = None;
+            cx.notify();
+            return;
+        }
+        let (cols, width, height) = if self.view_mode == super::grid::ViewMode::List {
+            (1, f32::INFINITY, self.scaled(ROW_H))
+        } else {
+            let (w, h) = self.tile();
+            (self.grid_cols.max(1), w, h)
+        };
+        let Some(m) = &mut self.marquee else { return };
+        let scroll = &self.list_scroll.0.borrow().base_handle;
+        let bounds = scroll.bounds();
+        let mut to = ev.position - bounds.origin;
+        to.x = to.x.clamp(px(0.), bounds.size.width);
+        to.y = to.y.clamp(px(0.), bounds.size.height);
+        m.to = to - scroll.offset();
+        let rows = marquee_span(m.from.y, m.to.y, height, self.visible.len().div_ceil(cols));
+        let columns = marquee_span(m.from.x, m.to.x, width, cols);
+        self.selected.clone_from(&m.initial);
+        let mut last = None;
+        for row in rows {
+            for col in columns.clone() {
+                let Some(&ix) = self.visible.get(row * cols + col) else {
+                    break;
+                };
+                let path = &self.rows[ix].entry.path;
+                if !m.toggle || !self.selected.remove(path) {
+                    self.selected.insert(path.clone());
+                    last = Some(path);
+                }
+            }
+        }
+        self.cursor = last.cloned();
+        self.anchor = last.cloned();
+        cx.notify();
+    }
+}
 
 // Размеры при шрифте 13 px; растут вместе с `theme.font-size` из files.kdl.
 const BASE_FONT: f32 = 13.0;
@@ -762,16 +837,6 @@ impl FilesWindow {
             .flex_col()
             .flex_1()
             .min_w_0()
-            // Нажатие на пустое место снимает выделение, правая кнопка — меню папки.
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _: &MouseDownEvent, _, cx| {
-                    this.selected.clear();
-                    this.menu = None;
-                    this.location_edit = None;
-                    cx.notify();
-                }),
-            )
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, ev: &MouseDownEvent, _, cx| {
@@ -780,7 +845,29 @@ impl FilesWindow {
                 }),
             )
             .when(!grid, |d| d.child(head))
-            .child(div().flex_1().min_h_0().child(body))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .relative()
+                    .overflow_hidden()
+                    .on_mouse_down(MouseButton::Left, cx.listener(Self::start_marquee))
+                    .child(body)
+                    .when_some(self.marquee.as_ref(), |d, m| {
+                        let offset = self.list_scroll.0.borrow().base_handle.offset();
+                        d.child(
+                            div()
+                                .absolute()
+                                .left(m.from.x.min(m.to.x) + offset.x)
+                                .top(m.from.y.min(m.to.y) + offset.y)
+                                .w((m.to.x - m.from.x).abs())
+                                .h((m.to.y - m.from.y).abs())
+                                .border_1()
+                                .border_color(rgb(ACCENT))
+                                .bg(hsla(0.61, 0.85, 0.72, 0.16)),
+                        )
+                    }),
+            )
     }
 
     fn render_row(
@@ -795,21 +882,8 @@ impl FilesWindow {
         let selected = self.selected.contains(&e.path);
         let is_cursor = self.cursor.as_ref() == Some(&e.path);
         let dim = cut.contains(&e.path.as_path()) || e.is_hidden();
-        // Тащат выделенное целиком, если строка в нём; иначе — только эту строку.
-        let dragged = if selected {
-            self.target_paths()
-        } else {
-            vec![e.path.clone()]
-        };
         let drop_dir = (e.is_dir && e.trash.is_none()).then(|| e.path.clone());
-        div()
-            .id(("row", pos))
-            .when(e.trash.is_none(), |d| {
-                d.on_drag(
-                    super::dnd::DraggedFiles { paths: dragged },
-                    |d, _, _, cx| cx.new(|_| super::dnd::DragPreview::new(d)),
-                )
-            })
+        super::dnd::file_item(div().id(("row", pos)), pos, &e.path, e.trash.is_some(), cx)
             .when_some(drop_dir, |d, dir| {
                 super::dnd::drop_target(d, Target::Dir(dir), cx)
             })
@@ -822,30 +896,6 @@ impl FilesWindow {
             .when(is_cursor && !selected, |d| {
                 d.border_1().border_color(rgb(BORDER))
             })
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
-                    cx.stop_propagation();
-                    if ev.click_count >= 2 && !ev.modifiers.control && !ev.modifiers.shift {
-                        let ix = this.visible[pos];
-                        this.open_row(ix, cx);
-                    } else {
-                        this.click_row(pos, ev.modifiers);
-                    }
-                    cx.notify();
-                }),
-            )
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
-                    cx.stop_propagation();
-                    let path = this.rows[this.visible[pos]].entry.path.clone();
-                    if !this.selected.contains(&path) {
-                        this.click_row(pos, Default::default());
-                    }
-                    this.open_item_menu(ev.position, cx);
-                }),
-            )
             .child(
                 div()
                     .flex()
@@ -1236,6 +1286,14 @@ fn placeholder(text: String) -> AnyElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn marquee_in_both_directions_and_past_last_tile() {
+        assert_eq!(marquee_span(px(27.), px(60.), 26., 8), 1..3);
+        assert_eq!(marquee_span(px(60.), px(27.), 26., 8), 1..3);
+        assert_eq!(marquee_span(px(0.), px(600.), 184., 3), 0..3);
+        assert_eq!(marquee_span(px(580.), px(601.), 184., 3), 3..3);
+    }
 
     fn cols(list_width: f32, allow_share: bool) -> ListColumns {
         ListColumns::for_width(

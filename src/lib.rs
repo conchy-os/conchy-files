@@ -1,6 +1,6 @@
 pub mod analysis;
 pub mod apps;
-pub mod archive;
+pub use conchy_archive as archive;
 pub mod cache;
 pub mod devices;
 pub mod dir;

@@ -213,14 +213,7 @@ impl FilesWindow {
                 } else {
                     Mode::Copy
                 };
-                cx.write_to_clipboard(ClipboardItem::new_string(join_paths(&paths)));
-                let verb = if mode == Mode::Move {
-                    conchy_files::language::tr("Cut", "Вырезано")
-                } else {
-                    conchy_files::language::tr("Copied", "Скопировано")
-                };
-                self.notice(format!("{verb} в буфер: {}", count_label(&paths)), cx);
-                self.clipboard = Some(Clip { mode, paths });
+                self.copy_files(mode, paths, cx);
             }
             Cmd::Paste | Cmd::PasteInto => {
                 let dest = if cmd == Cmd::PasteInto {
@@ -420,6 +413,7 @@ impl FilesWindow {
                     paths
                 };
                 if !paths.is_empty() {
+                    self.clipboard = None;
                     cx.write_to_clipboard(ClipboardItem::new_string(join_paths(&paths)));
                     self.notice(
                         conchy_files::language::tr("Path copied", "Путь скопирован"),
@@ -542,7 +536,7 @@ impl FilesWindow {
                 } else {
                     places::display_name(&parent)
                 };
-                let default = format!("{base}.tar.gz");
+                let default = format!("{base}.tar.zst");
                 let sel_end = base.len().min(default.len());
                 self.dialog = Some(Dialog::Name {
                     purpose: NamePurpose::Compress { parent, sources },
@@ -641,14 +635,64 @@ impl FilesWindow {
         cx.notify();
     }
 
+    /// Ограничиваем предпросмотр, чтобы не распаковывать целиком большой поток TAR.
+    pub(super) fn preview_archive(&mut self, src: PathBuf, cx: &mut Context<Self>) {
+        self.dialog = Some(Dialog::Archive {
+            src: src.clone(),
+            entries: None,
+            truncated: false,
+        });
+        cx.notify();
+        let job = cx.background_executor().spawn({
+            let path = src.clone();
+            async move {
+                let mut entries = Vec::new();
+                let mut bytes = 0u64;
+                let mut truncated = false;
+                let indexed = path.extension().is_some_and(|ext| {
+                    ext.eq_ignore_ascii_case("zip") || ext.eq_ignore_ascii_case("7z")
+                });
+                archive::visit_archive(&path, |entry| {
+                    bytes = bytes.saturating_add(entry.size);
+                    entries.push(entry);
+                    truncated = entries.len() >= 100 || (!indexed && bytes >= 64 * 1024 * 1024);
+                    !truncated
+                })
+                .map(|_| (entries, truncated))
+                .map_err(|e| format!("{e:#}"))
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let result = job.await;
+            let _ = this.update(cx, |this, cx| {
+                if !matches!(&this.dialog, Some(Dialog::Archive {src: current, ..}) if current == &src) {
+                    return;
+                }
+                this.dialog = Some(match result {
+                    Ok((entries, truncated)) => Dialog::Archive {src, entries: Some(entries), truncated},
+                    Err(e) => Dialog::Errors {
+                        title: conchy_files::language::tr("Cannot open archive", "Не удалось открыть архив").into(),
+                        errors: vec![(src, e)],
+                    }
+                });
+                cx.notify();
+            });
+        }).detach();
+    }
+
     /// Распаковывает архив в фоновом потоке и обновляет текущую папку.
-    fn extract_archive_bg(&mut self, src: PathBuf, dest: PathBuf, cx: &mut Context<Self>) {
+    pub(super) fn extract_archive_bg(
+        &mut self,
+        src: PathBuf,
+        dest: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
         let name = ops::display_name(&src);
         self.notice(format!("Распаковка «{name}»…"), cx);
         let job = cx.background_executor().spawn({
             let src = src.clone();
             let dest = dest.clone();
-            async move { archive::extract_archive(&src, &dest).map_err(|e| e.to_string()) }
+            async move { archive::extract_archive(&src, &dest).map_err(|e| format!("{e:#}")) }
         });
         cx.spawn(async move |this, cx| {
             let res = job.await;
@@ -680,7 +724,7 @@ impl FilesWindow {
         self.notice(format!("Сжатие в «{name}»…"), cx);
         let job = cx.background_executor().spawn({
             let dest = dest.clone();
-            async move { archive::create_archive(&sources, &dest).map_err(|e| e.to_string()) }
+            async move { archive::create_archive(&sources, &dest).map_err(|e| format!("{e:#}")) }
         });
         cx.spawn(async move |this, cx| {
             let res = job.await;
@@ -701,8 +745,65 @@ impl FilesWindow {
         .detach();
     }
 
+    fn copy_files(&mut self, mode: Mode, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let clip = Arc::new(Clip { mode, paths });
+        self.clipboard = Some(clip.clone());
+        let verb = if mode == Mode::Move {
+            conchy_files::language::tr("Cut", "Вырезано")
+        } else {
+            conchy_files::language::tr("Copied", "Скопировано")
+        };
+        let notice = format!("{verb} в буфер: {}", count_label(&clip.paths));
+        if std::env::var_os("WAYLAND_DISPLAY").is_none() {
+            cx.write_to_clipboard(ClipboardItem::new_string(join_paths(&clip.paths)));
+            self.notice(notice, cx);
+        } else {
+            let job = cx.background_executor().spawn({
+                let clip = clip.clone();
+                async move { crate::file_clipboard::publish(&clip.paths, mode) }
+            });
+            cx.spawn(async move |this, cx| {
+                let ready = job.await;
+                let _ = this.update(cx, |this, cx| {
+                    if this
+                        .clipboard
+                        .as_ref()
+                        .is_some_and(|c| Arc::ptr_eq(c, &clip))
+                    {
+                        if ready.is_ok() {
+                            this.notice(notice, cx);
+                        } else {
+                            this.notice(
+                                conchy_files::language::tr(
+                                    "Clipboard available only in this window",
+                                    "Буфер доступен только в этом окне",
+                                ),
+                                cx,
+                            );
+                        }
+                    }
+                });
+                if let Ok(done) = ready {
+                    let _ = done.await;
+                    let _ = this.update(cx, |this, cx| {
+                        if this
+                            .clipboard
+                            .as_ref()
+                            .is_some_and(|c| Arc::ptr_eq(c, &clip))
+                        {
+                            this.clipboard = None;
+                            cx.notify();
+                        }
+                    });
+                }
+            })
+            .detach();
+        }
+    }
+
     fn can_paste(&self, cx: &Context<Self>) -> bool {
         self.clipboard.is_some()
+            || crate::file_clipboard::available()
             || cx
                 .read_from_clipboard()
                 .and_then(|c| c.text())
@@ -711,20 +812,40 @@ impl FilesWindow {
     }
 
     fn paste(&mut self, dest: PathBuf, cx: &mut Context<Self>) {
-        // Свой буфер, а если он пуст — пути из системного (например, из терминала).
-        let clip = self.clipboard.clone().or_else(|| {
-            let text = cx.read_from_clipboard()?.text()?;
+        if let Some(clip) = self.clipboard.clone() {
+            return self.paste_clip(clip, dest, cx);
+        }
+        let job = cx.background_executor().spawn(async {
+            let (mode, uris) = crate::file_clipboard::read()?;
             Some(Clip {
-                mode: Mode::Copy,
-                paths: parse_paths(&text)?,
+                mode,
+                paths: parse_paths(&uris)?,
             })
         });
-        let Some(clip) = clip else {
-            return self.notice(
-                conchy_files::language::tr("Clipboard is empty", "Буфер обмена пуст"),
-                cx,
-            );
-        };
+        cx.spawn(async move |this, cx| {
+            let files = job.await;
+            let _ = this.update(cx, |this, cx| {
+                let clip = files.or_else(|| {
+                    let text = cx.read_from_clipboard()?.text()?;
+                    Some(Clip {
+                        mode: Mode::Copy,
+                        paths: parse_paths(&text)?,
+                    })
+                });
+                if let Some(clip) = clip {
+                    this.paste_clip(Arc::new(clip), dest, cx);
+                } else {
+                    this.notice(
+                        conchy_files::language::tr("Clipboard is empty", "Буфер обмена пуст"),
+                        cx,
+                    );
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn paste_clip(&mut self, clip: Arc<Clip>, dest: PathBuf, cx: &mut Context<Self>) {
         let cut = clip.mode == Mode::Move;
         let title = if cut {
             conchy_files::language::tr("Moving", "Перемещение")
@@ -841,12 +962,23 @@ impl FilesWindow {
             } else {
                 Vec::new()
             };
+            let single_archive =
+                single && !single_dir && archive::is_archive(&self.rows[rows[0]].entry.path);
             let open_label = match self.menu_apps.first() {
+                _ if single_archive => {
+                    conchy_files::language::tr("View archive", "Просмотреть архив").into()
+                }
                 Some(app) => format!("Открыть в «{}»", app.name),
                 None => conchy_files::language::tr("Open", "Открыть").into(),
             };
             let mut items = vec![Some(MenuItem::new(open_label, "Enter", Cmd::Open, true))];
-            for (i, app) in self.menu_apps.iter().enumerate().skip(1).take(2) {
+            for (i, app) in self
+                .menu_apps
+                .iter()
+                .enumerate()
+                .skip(usize::from(!single_archive))
+                .take(2)
+            {
                 items.push(Some(MenuItem::new(
                     format!("Открыть в «{}»", app.name),
                     "",
@@ -866,8 +998,6 @@ impl FilesWindow {
                 )));
             }
             let can_paste = self.can_paste(cx);
-            let single_archive =
-                single && !single_dir && archive::is_archive(&self.rows[rows[0]].entry.path);
             let archive_stem =
                 single_archive.then(|| archive::archive_stem(&self.rows[rows[0]].entry.path));
             let single_dir_pinned =

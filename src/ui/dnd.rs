@@ -4,35 +4,141 @@
 //! Внутри одного раздела файлы переносятся, между разделами — копируются.
 //! `Ctrl` — всегда копировать, `Shift` — всегда переносить.
 
+mod wayland;
+pub(super) use wayland::{init, modifiers_changed, pump};
+
+use std::cell::OnceCell;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use conchy_files::ops::{self, Mode};
 use conchy_files::places::Target;
-use gpui::{Context, ExternalPaths, Modifiers, Window, div, prelude::*, px, rgb};
+use gpui::{
+    App, ClickEvent, Context, Div, DragMoveEvent, ExternalPaths, Modifiers, MouseButton,
+    MouseDownEvent, Stateful, Window, div, prelude::*, px, rgb,
+};
 
 use super::actions::JobKind;
 use super::{ACCENT, BG, FilesWindow};
 
-/// Что тащат внутри окна.
-#[derive(Clone)]
-pub(super) struct DraggedFiles {
-    pub paths: Vec<PathBuf>,
-}
+/// Снимок выделения создаётся один раз при начале жеста, а не для каждой видимой строки.
+#[derive(Default)]
+pub(super) struct DraggedFiles(OnceCell<Arc<[PathBuf]>>);
 
-/// Картинка под курсором во время перетаскивания.
-pub(super) struct DragPreview {
-    label: String,
-}
-
-impl DragPreview {
-    pub fn new(d: &DraggedFiles) -> Self {
-        let label = match &d.paths[..] {
-            [one] => ops::display_name(one),
-            many => super::items_label(many.len() as u64),
-        };
-        DragPreview { label }
+impl DraggedFiles {
+    fn paths(&self) -> &[PathBuf] {
+        self.0.get().map_or(&[], Arc::as_ref)
     }
+}
+
+fn defer_click(selected: bool, count: usize, modifiers: Modifiers) -> bool {
+    selected && (count > 1 || modifiers.control)
+}
+
+/// В списке и обеих сетках одинаково обрабатываем нажатие, щелчок и перетаскивание.
+pub(super) fn file_item(
+    item: Stateful<Div>,
+    pos: usize,
+    path: &Path,
+    trash: bool,
+    cx: &mut Context<FilesWindow>,
+) -> Stateful<Div> {
+    let source = cx.entity();
+    let path = path.to_owned();
+    item.when(!trash, |item| {
+        item.on_drag(DraggedFiles::default(), move |drag, _, window, cx| {
+            let view = source.read(cx);
+            let paths = drag.0.get_or_init(|| {
+                if view.selected.contains(&path) {
+                    view.target_paths().into()
+                } else {
+                    Arc::from([path.clone()])
+                }
+            });
+            let label = match &paths[..] {
+                [one] => ops::display_name(one),
+                many => super::items_label(many.len() as u64),
+            };
+            // Первый же шаг мыши может оказаться за границей окна.
+            if outside(window) {
+                let paths = paths.clone();
+                window.defer(cx, move |window, cx| {
+                    if cx.has_active_drag() {
+                        wayland::start(paths, window, cx);
+                    }
+                });
+            }
+            cx.new(|_| DragPreview { label })
+        })
+    })
+    .on_mouse_down(
+        MouseButton::Left,
+        cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+            cx.stop_propagation();
+            this.deferred_click = None;
+            let Some(&ix) = this.visible.get(pos) else {
+                return;
+            };
+            let path = &this.rows[ix].entry.path;
+            if defer_click(
+                this.selected.contains(path),
+                this.selected.len(),
+                ev.modifiers,
+            ) {
+                // GPUI вызовет on_click только при отпускании без перетаскивания.
+                this.deferred_click = Some(path.clone());
+            } else {
+                this.click_row(pos, ev.modifiers);
+            }
+            cx.notify();
+        }),
+    )
+    .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+        let ClickEvent::Mouse(click) = ev else { return };
+        let Some(&ix) = this.visible.get(pos) else {
+            return;
+        };
+        let deferred = this.deferred_click.take();
+        let m = click.down.modifiers;
+        if click.down.click_count >= 2 && !m.control && !m.shift {
+            this.open_row(ix, cx);
+        } else if deferred.as_ref() == Some(&this.rows[ix].entry.path) {
+            this.click_row(pos, m);
+        }
+        cx.notify();
+    }))
+    .on_mouse_down(
+        MouseButton::Right,
+        cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+            cx.stop_propagation();
+            let Some(&ix) = this.visible.get(pos) else {
+                return;
+            };
+            if !this.selected.contains(&this.rows[ix].entry.path) {
+                this.click_row(pos, Default::default());
+            }
+            this.open_item_menu(ev.position, cx);
+        }),
+    )
+}
+
+fn outside(window: &Window) -> bool {
+    let p = window.mouse_position();
+    let size = window.viewport_size();
+    p.x < px(0.) || p.y < px(0.) || p.x >= size.width || p.y >= size.height
+}
+
+pub(super) fn drag_move(event: &DragMoveEvent<DraggedFiles>, window: &mut Window, cx: &mut App) {
+    if outside(window)
+        && let Some(paths) = event.drag(cx).0.get()
+    {
+        wayland::start(paths.clone(), window, cx);
+    }
+}
+
+struct DragPreview {
+    label: String,
 }
 
 impl Render for DragPreview {
@@ -144,11 +250,24 @@ pub(super) fn drop_target<E: InteractiveElement + Styled>(
     })
     .on_drop(cx.listener(move |this, d: &DraggedFiles, window, cx| {
         cx.stop_propagation();
-        this.drop_files(d.paths.clone(), t1.clone(), window.modifiers(), false, cx);
+        this.drop_files(
+            d.paths().to_vec(),
+            t1.clone(),
+            window.modifiers(),
+            false,
+            cx,
+        );
     }))
     .on_drop(cx.listener(move |this, d: &ExternalPaths, window, cx| {
         cx.stop_propagation();
-        this.drop_files(d.paths().to_vec(), t2.clone(), window.modifiers(), true, cx);
+        let local = wayland::local_modifiers(d.paths(), cx);
+        this.drop_files(
+            d.paths().to_vec(),
+            t2.clone(),
+            local.unwrap_or_else(|| window.modifiers()),
+            local.is_none(),
+            cx,
+        );
     }))
 }
 
@@ -159,7 +278,7 @@ pub(super) fn bookmark_drop_target<E: InteractiveElement + Styled>(
 ) -> E {
     el.drag_over::<DraggedFiles>(|s, _, _, _| s.bg(gpui::hsla(0.61, 0.85, 0.72, 0.14)))
         .on_drop(cx.listener(|this, d: &DraggedFiles, _, cx| {
-            let dirs: Vec<PathBuf> = d.paths.iter().filter(|p| p.is_dir()).cloned().collect();
+            let dirs: Vec<PathBuf> = d.paths().iter().filter(|p| p.is_dir()).cloned().collect();
             if dirs.is_empty() {
                 return;
             }
@@ -186,6 +305,25 @@ pub(super) fn bookmark_drop_target<E: InteractiveElement + Styled>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pressing_selected_file_keeps_group_until_click() {
+        for modifiers in [
+            Modifiers::default(),
+            Modifiers {
+                control: true,
+                ..Default::default()
+            },
+            Modifiers {
+                shift: true,
+                ..Default::default()
+            },
+        ] {
+            assert!(defer_click(true, 3, modifiers));
+            assert!(!defer_click(false, 3, modifiers));
+        }
+        assert!(!defer_click(true, 1, Modifiers::default()));
+    }
 
     #[test]
     fn move_or_copy_like_thunar() {

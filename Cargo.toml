@@ -1,9 +1,15 @@
+[workspace]
+members = ["crates/conchy-archive"]
+resolver = "3"
+
 [package]
 name = "conchy-files"
+default-run = "conchy-files"
 version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+conchy-archive = { path = "crates/conchy-archive" }
 anyhow = "1.0.104"
 # Единый KDL-конфиг Conchy OS: канал `files` (~/.config/conchy/files.kdl).
 conchy-config = { path = "../conchy-config" }
@@ -15,6 +21,10 @@ zbus = "5"
 kdl = "4.6"
 futures = "0.3"
 gpui = "0.2.2"
+raw-window-handle = "0.6"
+wayland-backend = { version = "0.3", features = ["client_system"] }
+wayland-client = "0.31"
+wl-clipboard-rs = "0.9.3"
 libc = "0.2"
 # Миниатюры по спецификации freedesktop (те же версии, что уже тянет GPUI).
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp"] }
