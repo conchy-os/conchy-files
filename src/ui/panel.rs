@@ -462,15 +462,31 @@ impl FilesWindow {
 
     /// Ставит в колонку «Размер» у папок настоящий размер, если он уже известен.
     pub(super) fn apply_deep_sizes(&mut self) {
+        let directory = match &self.location {
+            super::Target::Dir(path) => Some(path.as_path()),
+            super::Target::Trash => None,
+        };
+        let queries = self
+            .rows
+            .iter()
+            .filter(|row| row.entry.is_dir && row.entry.trash.is_none())
+            .count();
+        let lookups: Vec<_> = self
+            .panel
+            .done
+            .iter()
+            .filter(|a| Some(a.dev) == self.location_dev)
+            .map(|a| (a, a.tree.batch_lookup(directory, queries)))
+            .collect();
         let mut changed = false;
-        for i in 0..self.rows.len() {
-            if !self.rows[i].entry.is_dir || self.rows[i].entry.trash.is_some() {
+        for row in &mut self.rows {
+            if !row.entry.is_dir || row.entry.trash.is_some() {
                 continue;
             }
-            let size = self
-                .analysis_for(&self.rows[i].entry.path)
-                .map(|(a, id)| a.tree.node(id).size);
-            let row = &mut self.rows[i];
+            let size = lookups.iter().find_map(|(a, lookup)| {
+                let id = lookup.find(&row.entry.path)?;
+                Some(a.tree.node(id).size)
+            });
             if let Some(size) = size
                 && row.entry.deep_size != Some(size)
             {
@@ -946,11 +962,13 @@ impl FilesWindow {
         let cache = self.panel.map.clone();
         let generation = self.panel.generation;
         let hovered = self.panel.hovered.as_ref().map(|c| c.rect);
-        let mut marked: Vec<NodeId> = self.panel.picked.into_iter().collect();
+        let mut marked: HashSet<NodeId> = self.panel.picked.into_iter().collect();
+        let selected = self.selected_rows();
+        let lookup = tree.batch_lookup(self.current_dir(), selected.len());
         marked.extend(
-            self.selected_rows()
+            selected
                 .iter()
-                .filter_map(|&i| tree.find(&self.rows[i].entry.path)),
+                .filter_map(|&i| lookup.find(&self.rows[i].entry.path)),
         );
 
         let map = canvas(
@@ -1632,7 +1650,7 @@ fn to_bounds(r: Rect) -> Bounds<Pixels> {
 fn paint_cell(
     tree: &Tree,
     cell: &Cell,
-    marked: &[NodeId],
+    marked: &HashSet<NodeId>,
     hovered: Option<Rect>,
     window: &mut Window,
     cx: &mut App,

@@ -1,6 +1,7 @@
 //! Плоское дерево узлов и статистика по типам файлов.
 
 use std::collections::HashMap;
+use std::path::Path;
 
 use crate::scan::RawNode;
 
@@ -36,7 +37,58 @@ pub struct Tree {
     pub types: Vec<TypeStat>,
 }
 
+/// Временный индекс непосредственных детей каталога.
+pub struct BatchLookup<'a> {
+    tree: &'a Tree,
+    directory: Option<&'a Path>,
+    children: HashMap<&'a str, NodeId>,
+}
+
+impl BatchLookup<'_> {
+    pub fn find(&self, path: &Path) -> Option<NodeId> {
+        let direct = self.directory.and_then(|dir| {
+            let mut components = path.strip_prefix(dir).ok()?.components();
+            let name = components.next()?;
+            components.next().is_none().then_some(name)
+        });
+        let Some(name) = direct else {
+            return self.tree.find(path);
+        };
+        self.children
+            .get(&*name.as_os_str().to_string_lossy())
+            .copied()
+    }
+}
+
 impl Tree {
+    pub fn batch_lookup<'a>(
+        &'a self,
+        directory: Option<&'a Path>,
+        queries: usize,
+    ) -> BatchLookup<'a> {
+        // Для небольших выборок дешевле пройти по детям напрямую.
+        const MIN_BATCH: usize = 64;
+        let mut lookup = BatchLookup {
+            tree: self,
+            directory: None,
+            children: HashMap::new(),
+        };
+        if queries >= MIN_BATCH
+            && let Some(parent) = directory.and_then(|dir| self.find(dir))
+        {
+            let children = &self.node(parent).children;
+            if children.len() >= MIN_BATCH {
+                lookup.directory = directory;
+                lookup.children.reserve(children.len());
+                for &id in children {
+                    // При совпадении имён после to_string_lossy берём первый узел.
+                    lookup.children.entry(&self.node(id).name).or_insert(id);
+                }
+            }
+        }
+        lookup
+    }
+
     pub const ROOT: NodeId = 0;
 
     pub fn from_raw(raw: RawNode) -> Self {
@@ -339,6 +391,58 @@ mod tests {
             alloc: size,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn batch_lookup_matches_find_after_changes() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let mut children: Vec<_> = (0..100).map(|i| file(&format!("f{i}"), i)).collect();
+        children.extend([file("�", 3), file("�", 2), file(".hidden", 1)]);
+        children.push(RawNode {
+            name: "nested".into(),
+            is_dir: true,
+            children: vec![file("leaf", 10)],
+            ..Default::default()
+        });
+        let mut tree = Tree::from_raw(RawNode {
+            name: "/r".into(),
+            is_dir: true,
+            children: vec![RawNode {
+                name: "dir".into(),
+                is_dir: true,
+                children,
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        let dir = Path::new("/r/dir");
+        let paths = [
+            dir,
+            Path::new("/r"),
+            Path::new("/r/dir/f0"),
+            Path::new("/r/dir/f99"),
+            Path::new("/r/dir/.hidden"),
+            Path::new("/r/dir/nested/leaf"),
+            Path::new("/r/dir/renamed"),
+            Path::new("/r/dir/missing"),
+            Path::new("/other"),
+            Path::new(std::ffi::OsStr::from_bytes(b"/r/dir/\xff")),
+        ];
+        let check = |tree: &Tree| {
+            for count in [1, 63, 64, 100] {
+                let lookup = tree.batch_lookup(Some(dir), count);
+                assert_eq!(lookup.children.is_empty(), count < 64);
+                for path in paths {
+                    assert_eq!(lookup.find(path), tree.find(path), "Путь {path:?}");
+                }
+            }
+        };
+        check(&tree);
+        tree.remove(tree.find(paths[3]).unwrap());
+        tree.remove(tree.find(paths[9]).unwrap());
+        tree.insert(tree.find(dir).unwrap(), file("renamed", 99));
+        check(&tree);
     }
 
     #[test]
